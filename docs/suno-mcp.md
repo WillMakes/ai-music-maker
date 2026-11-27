@@ -81,6 +81,24 @@ definitions are kept verbatim in
   does not use it to save files: that would step around the download credit
   Suno charges for the file.
 
+### Organizing what was imported
+
+Suno has workspaces and playlists but **no albums**, so nothing in an
+import says which record a song belongs to. After an import the window
+offers *Review and assign* (also on the home page and the Imported tab),
+which sends one plan to `OrganizeSunoImports` (`internal/app/sunoorganize.go`,
+MCP `organize_suno_imports`). A plan names destinations — an existing album,
+a new album under an existing or new artist, or the holding album
+"Imported from Suno — Suno library" — and sends each import to one, with
+optional edits to its track's title, prompt and lyrics. The import's own
+columns are never edited. A new album's name is suggested from the playlist
+or workspace being browsed, the song's title for a single, or the date, and
+shown in a naming dialog before anything is written. The whole plan is
+checked first; then each song is reported on its own. Taken names are reused
+rather than duplicated, and a song already on an album is skipped. None of
+this calls Suno or costs anything. `CancelSunoImport` stops a running import;
+songs it had not reached are reported as `stopped`.
+
 ## Tools (32)
 
 Names below carry Claude Code's `mcp__suno__` prefix; on the wire the name is

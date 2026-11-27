@@ -49,6 +49,8 @@ export interface Route {
   playlistId?: string
   skillId?: string
   serviceId?: string
+  /** A page's tab, for the pages that have tabs worth linking to. */
+  tab?: string
 }
 
 const HOME: Route = {view: 'dashboard'}
@@ -149,6 +151,7 @@ function readLastRoute(raw: string | null): Route | null {
       playlistId: pick('playlistId'),
       skillId: pick('skillId'),
       serviceId: pick('serviceId'),
+      tab: pick('tab'),
     }
   } catch {
     return null
@@ -371,7 +374,9 @@ export default function App() {
 
             {current.view === 'suno-imports' && (
               <SunoImports
+                initialTab={current.tab}
                 onOpenAlbum={(albumId, artistId) => go({view: 'album-details', albumId, artistId})}
+                onOpenArtist={(artistId) => go({view: 'artist-details', artistId})}
               />
             )}
 

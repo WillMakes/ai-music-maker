@@ -1,8 +1,9 @@
 import {useCallback, useEffect, useMemo, useState} from 'react'
-import {CheckCircle2, CircleAlert, Download, ExternalLink, Loader2, Plus, RefreshCw} from 'lucide-react'
+import {CheckCircle2, CircleAlert, Download, ExternalLink, FolderInput, Loader2, Plus, RefreshCw} from 'lucide-react'
 import {
   AssignSunoImport,
   BrowseSunoLibrary,
+  CancelSunoImport,
   GetMCPServer,
   GetSunoAccount,
   ImportSunoSongs,
@@ -24,6 +25,7 @@ import {useDataChanged} from '../lib/dataChanged'
 import {toMessage} from '../lib/errors'
 import {duration, when} from '../lib/format'
 import {Cover} from './ArtistDetails'
+import {SunoOrganizer} from './SunoOrganizer'
 
 /**
  * Songs already made in Suno, brought in (sunoimport.go).
@@ -34,9 +36,20 @@ import {Cover} from './ArtistDetails'
  * album or several. Reading the library costs nothing; the audio can cost a
  * download credit a song, which the import dialog asks about first.
  */
-export function SunoImports({onOpenAlbum}: {onOpenAlbum: (albumId: string, artistId: string) => void}) {
-  const [tab, setTab] = useState<'library' | 'imported'>('library')
+export function SunoImports({
+  initialTab,
+  onOpenAlbum,
+  onOpenArtist,
+}: {
+  initialTab?: string
+  onOpenAlbum: (albumId: string, artistId: string) => void
+  onOpenArtist: (artistId: string) => void
+}) {
+  const [tab, setTab] = useState<'library' | 'imported'>(initialTab === 'imported' ? 'imported' : 'library')
   const [connected, setConnected] = useState<boolean | null>(null)
+  // The songs being reviewed for assignment, and the Suno collection they
+  // came from when that is known (it names the new album).
+  const [organizing, setOrganizing] = useState<{ids: string[]; from?: string} | null>(null)
 
   const reloadServer = useCallback(() => {
     GetMCPServer('suno')
@@ -52,28 +65,88 @@ export function SunoImports({onOpenAlbum}: {onOpenAlbum: (albumId: string, artis
         title="Suno imports"
         subtitle="Bring songs you already made in Suno into AIMusicMaker, with their exact style prompt, lyrics and where they came from."
       />
-      <TabStrip
-        tabs={[
-          {id: 'library', label: 'Your Suno library'},
-          {id: 'imported', label: 'Imported'},
-        ]}
-        current={tab}
-        onSelect={setTab}
-      />
-      {tab === 'library' ? (
-        connected === false ? (
-          <EmptyState
-            icon={Download}
-            title="Suno is not connected"
-            body="Authorize Suno in Settings → MCP servers. Importing uses that same sign-in."
-          />
-        ) : connected === null ? null : (
-          <LibraryBrowser onImported={() => setTab('imported')} />
-        )
+      {organizing ? (
+        <OrganizerLoader
+          ids={organizing.ids}
+          from={organizing.from}
+          onClose={() => {
+            setOrganizing(null)
+            setTab('imported')
+          }}
+          onOpenAlbum={onOpenAlbum}
+          onOpenArtist={onOpenArtist}
+        />
       ) : (
-        <ImportedList onOpenAlbum={onOpenAlbum} />
+        <>
+          <TabStrip
+            tabs={[
+              {id: 'library', label: 'Your Suno library'},
+              {id: 'imported', label: 'Imported'},
+            ]}
+            current={tab}
+            onSelect={setTab}
+          />
+          {tab === 'library' ? (
+            connected === false ? (
+              <EmptyState
+                icon={Download}
+                title="Suno is not connected"
+                body="Authorize Suno in Settings → MCP servers. Importing uses that same sign-in."
+              />
+            ) : connected === null ? null : (
+              <LibraryBrowser
+                onImported={() => setTab('imported')}
+                onOrganize={(ids, from) => setOrganizing({ids, from})}
+              />
+            )
+          ) : (
+            <ImportedList
+              onOpenAlbum={onOpenAlbum}
+              onOrganize={(ids) => setOrganizing({ids})}
+              onBrowse={() => setTab('library')}
+            />
+          )}
+        </>
       )}
     </div>
+  )
+}
+
+/** Reads the chosen imports fresh, so the review starts from what is stored. */
+function OrganizerLoader({
+  ids,
+  from,
+  onClose,
+  onOpenAlbum,
+  onOpenArtist,
+}: {
+  ids: string[]
+  from?: string
+  onClose: () => void
+  onOpenAlbum: (albumId: string, artistId: string) => void
+  onOpenArtist: (artistId: string) => void
+}) {
+  const [imports, setImports] = useState<app.SunoImport[] | null>(null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    ListSunoImports()
+      .then((rows) => {
+        const want = new Set(ids)
+        setImports((rows ?? []).filter((imp) => want.has(imp.id)))
+      })
+      .catch((err) => setError(toMessage(err)))
+    // Read once: a background write mid-review should not reset the draft.
+  }, [])
+  if (error) return <p className="text-sm text-danger">{error}</p>
+  if (!imports) return <Loader2 size={15} className="animate-spin text-fg-muted" />
+  return (
+    <SunoOrganizer
+      imports={imports}
+      from={from}
+      onClose={onClose}
+      onOpenAlbum={onOpenAlbum}
+      onOpenArtist={onOpenArtist}
+    />
   )
 }
 
@@ -81,7 +154,13 @@ export function SunoImports({onOpenAlbum}: {onOpenAlbum: (albumId: string, artis
 // The Suno library
 // ---------------------------------------------------------------------------
 
-function LibraryBrowser({onImported}: {onImported: () => void}) {
+function LibraryBrowser({
+  onImported,
+  onOrganize,
+}: {
+  onImported: () => void
+  onOrganize: (importIds: string[], from?: string) => void
+}) {
   const [collections, setCollections] = useState<app.SunoCollections | null>(null)
   const [source, setSource] = useState('')
   const [visibility, setVisibility] = useState('')
@@ -137,6 +216,13 @@ function LibraryBrowser({onImported}: {onImported: () => void}) {
       return next
     })
   const chosen = songs.filter((s) => selected.has(s.clipId))
+  // The collection being browsed, which is the nearest thing Suno has to an
+  // album name for what is imported from it.
+  const fromName = source.startsWith('ws:')
+    ? collections?.workspaces.find((w) => 'ws:' + w.id === source)?.name
+    : source.startsWith('pl:')
+      ? collections?.playlists.find((p) => 'pl:' + p.id === source)?.name
+      : undefined
 
   return (
     <div className="space-y-4">
@@ -219,7 +305,13 @@ function LibraryBrowser({onImported}: {onImported: () => void}) {
 
       {error && <p className="text-sm text-danger">{error}</p>}
       {songs.length === 0 && !loading && !error ? (
-        <p className="text-sm text-fg-muted">No songs here.</p>
+        <p className="text-sm text-fg-muted">
+          {query
+            ? `No songs in your Suno library match “${query}”.`
+            : source
+              ? 'This Suno collection has no songs.'
+              : 'Your Suno library has no songs yet. Make some on suno.com, or plan an album here and make it with “Create via Suno MCP”.'}
+        </p>
       ) : (
         <ul className="divide-y divide-edge rounded-md border border-edge">
           {songs.map((song) => (
@@ -269,14 +361,19 @@ function LibraryBrowser({onImported}: {onImported: () => void}) {
       {importing && (
         <ImportDialog
           songs={chosen}
-          onClose={() => setImporting(false)}
-          onDone={() => {
+          onClose={() => {
+            setImporting(false)
+            // A stopped import may still have brought some in.
+            load('')
+          }}
+          onDone={(organize) => {
             setSelected(new Set())
             setImporting(false)
             // Once, at the end, for the "imported" marks — not on every song's
             // write, which would re-read Suno mid-import.
             load('')
-            onImported()
+            if (organize.length > 0) onOrganize(organize, fromName)
+            else onImported()
           }}
         />
       )}
@@ -290,6 +387,7 @@ const OUTCOME: Record<string, string> = {
   audio_added: 'Audio added',
   unavailable: 'Unavailable',
   failed: 'Failed',
+  stopped: 'Stopped',
 }
 
 /**
@@ -304,14 +402,14 @@ function ImportDialog({
 }: {
   songs: app.SunoSong[]
   onClose: () => void
-  onDone: () => void
+  /** With the import ids to review and assign now, or none for later. */
+  onDone: (organize: string[]) => void
 }) {
-  const {tree} = useLibrary()
   const [account, setAccount] = useState<app.SunoAccount | null>(null)
   const [audio, setAudio] = useState(false)
   const [spend, setSpend] = useState(false)
-  const [albumId, setAlbumId] = useState('')
   const [running, setRunning] = useState(false)
+  const [stopping, setStopping] = useState(false)
   const [progress, setProgress] = useState<Record<string, app.SunoImportItem>>({})
   const [report, setReport] = useState<app.SunoImportReport | null>(null)
   const [error, setError] = useState('')
@@ -332,12 +430,10 @@ function ImportDialog({
   const needAudio = songs.length
   const remaining = account?.reported ? account.downloadCreditsRemaining : 0
   const maxCredits = Math.min(needAudio, remaining)
-  const albums = useMemo(
-    () =>
-      tree.flatMap((artist) =>
-        artist.albums.map((album) => ({value: album.id, label: `${artist.name} — ${album.name}`})),
-      ),
-    [tree],
+  // Every song that is here now, new or from before: those are the ones to
+  // organize. A song that failed or was stopped is not.
+  const ready = (report?.items ?? []).filter(
+    (it) => it.importId && ['imported', 'already', 'audio_added'].includes(it.outcome),
   )
 
   const start = async () => {
@@ -352,7 +448,7 @@ function ImportDialog({
             audio,
             spendDownloadCredits: audio && spend && maxCredits > 0,
             maxDownloadCredits: audio && spend ? maxCredits : 0,
-            albumId,
+            albumId: '',
           }),
         ),
       )
@@ -360,26 +456,49 @@ function ImportDialog({
       setError(toMessage(err))
     } finally {
       setRunning(false)
+      setStopping(false)
     }
   }
 
   return (
     <Modal
       title={`Import ${songs.length} ${songs.length === 1 ? 'song' : 'songs'} from Suno`}
-      onClose={running ? () => {} : onClose}
+      onClose={running ? () => {} : report ? () => onDone([]) : onClose}
       footer={
         <div className="flex justify-end gap-2">
           {report ? (
-            <button className="sm-button sm-button-primary" type="button" onClick={onDone}>
-              See imported songs
+            <>
+              <button className="sm-button sm-button-quiet" type="button" onClick={() => onDone([])}>
+                Organize later
+              </button>
+              <button
+                className="sm-button sm-button-primary"
+                type="button"
+                disabled={ready.length === 0}
+                onClick={() => onDone(ready.map((it) => it.importId))}
+              >
+                Review and assign {ready.length} {ready.length === 1 ? 'song' : 'songs'}
+              </button>
+            </>
+          ) : running ? (
+            <button
+              className="sm-button sm-button-quiet"
+              type="button"
+              disabled={stopping}
+              onClick={() => {
+                setStopping(true)
+                void CancelSunoImport()
+              }}
+            >
+              {stopping ? 'Stopping…' : 'Stop'}
             </button>
           ) : (
             <>
-              <button className="sm-button sm-button-quiet" type="button" disabled={running} onClick={onClose}>
+              <button className="sm-button sm-button-quiet" type="button" onClick={onClose}>
                 Cancel
               </button>
-              <button className="sm-button sm-button-primary" type="button" disabled={running} onClick={() => void start()}>
-                {running ? <Loader2 size={15} className="animate-spin" /> : <Download size={15} />}
+              <button className="sm-button sm-button-primary" type="button" onClick={() => void start()}>
+                <Download size={15} />
                 Import
               </button>
             </>
@@ -391,7 +510,7 @@ function ImportDialog({
         <p className="text-sm">
           Each song comes in with Suno&apos;s title, exact style prompt, lyrics, cover, song id and
           link, marked as imported from Suno. Reading them costs nothing. A song imported before is
-          not imported twice.
+          not imported twice. Afterwards you choose which artists and albums they go on.
         </p>
 
         <label className="flex items-start gap-2 text-sm">
@@ -435,20 +554,12 @@ function ImportDialog({
           </label>
         )}
 
-        <SelectField
-          label="Also put them on an album (optional)"
-          value={albumId}
-          onChange={setAlbumId}
-          disabled={running || !!report}
-          hint="Each becomes a track there. You can put them on more albums later from Imported."
-          options={[{value: '', label: 'Not yet'}, ...albums]}
-        />
-
         {(running || report) && (
           <ul className="max-h-64 divide-y divide-edge overflow-auto rounded-md border border-edge">
             {songs.map((song) => {
               const item = report?.items.find((it) => it.clipId === song.clipId) ?? progress[song.clipId]
               const good = item && ['imported', 'already', 'audio_added'].includes(item.outcome)
+              const quiet = item?.outcome === 'stopped'
               return (
                 <li key={song.clipId} className="space-y-0.5 px-3 py-2 text-sm">
                   <div className="flex items-center gap-2">
@@ -456,16 +567,20 @@ function ImportDialog({
                       <Loader2 size={14} className="shrink-0 animate-spin text-accent" />
                     ) : good ? (
                       <CheckCircle2 size={14} className="shrink-0 text-ok" />
+                    ) : quiet ? (
+                      <span className="size-3.5 shrink-0" />
                     ) : (
                       <CircleAlert size={14} className="shrink-0 text-danger" />
                     )}
                     <span className="min-w-0 flex-1 truncate">{song.title || song.clipId}</span>
                     <span className="shrink-0 text-xs text-fg-muted">
-                      {item ? (OUTCOME[item.outcome] ?? item.outcome) : 'Reading…'}
+                      {item ? (OUTCOME[item.outcome] ?? item.outcome) : stopping ? 'Stopping…' : 'Reading…'}
                     </span>
                   </div>
                   {item?.message && item.outcome !== 'imported' && (
-                    <p className={'pl-5 text-xs ' + (good ? 'text-fg-muted' : 'text-danger')}>{item.message}</p>
+                    <p className={'pl-5 text-xs ' + (good || quiet ? 'text-fg-muted' : 'text-danger')}>
+                      {item.message}
+                    </p>
                   )}
                   {item?.outcome === 'imported' && item.message !== 'Imported.' && (
                     <p className="pl-5 text-xs text-fg-muted">{item.message}</p>
@@ -481,7 +596,13 @@ function ImportDialog({
             {report.audioAdded ? ` · ${report.audioAdded} got their audio` : ''}
             {report.unavailable ? ` · ${report.unavailable} unavailable` : ''}
             {report.failed ? ` · ${report.failed} failed` : ''}
+            {report.stopped ? ` · ${report.stopped} stopped before import` : ''}
             {audio ? ` · ${report.creditsSpent} download credits spent` : ''}
+          </p>
+        )}
+        {report && ready.length === 0 && (
+          <p className="text-sm">
+            No song came in, so there is nothing to assign. Fix what is shown above and import again.
           </p>
         )}
         {error && <p className="text-sm text-danger">{error}</p>}
@@ -501,10 +622,20 @@ const AUDIO: Record<string, {label: string; tone: 'ok' | 'warn' | 'danger' | 'mu
   none: {label: 'No audio', tone: 'muted'},
 }
 
-function ImportedList({onOpenAlbum}: {onOpenAlbum: (albumId: string, artistId: string) => void}) {
-  const [imports, setImports] = useState<app.SunoImport[]>([])
+function ImportedList({
+  onOpenAlbum,
+  onOrganize,
+  onBrowse,
+}: {
+  onOpenAlbum: (albumId: string, artistId: string) => void
+  onOrganize: (importIds: string[]) => void
+  onBrowse: () => void
+}) {
+  const [imports, setImports] = useState<app.SunoImport[] | null>(null)
   const [error, setError] = useState('')
   const [open, setOpen] = useState('')
+  const [show, setShow] = useState<'unassigned' | 'all'>('all')
+  const [selected, setSelected] = useState<Set<string>>(new Set())
 
   const reload = useCallback(() => {
     ListSunoImports()
@@ -514,39 +645,106 @@ function ImportedList({onOpenAlbum}: {onOpenAlbum: (albumId: string, artistId: s
   useEffect(reload, [reload])
   useDataChanged(['suno_imports', 'tracks', 'albums'], reload)
 
+  const unassigned = useMemo(() => (imports ?? []).filter((imp) => imp.tracks.length === 0), [imports])
+  const shown = show === 'unassigned' ? unassigned : (imports ?? [])
+  // A selection only ever names songs that are still listed.
+  const chosen = shown.filter((imp) => selected.has(imp.id)).map((imp) => imp.id)
+
   if (error) return <p className="text-sm text-danger">{error}</p>
+  if (!imports) return <Loader2 size={15} className="animate-spin text-fg-muted" />
   if (imports.length === 0) {
     return (
       <EmptyState
         icon={Download}
         title="Nothing imported yet"
-        body="Choose songs under Your Suno library and import them."
+        body="Choose songs under Your Suno library and import them. Reading your Suno library costs nothing."
+        action={
+          <button className="sm-button sm-button-primary" type="button" onClick={onBrowse}>
+            Browse your Suno library
+          </button>
+        }
       />
     )
   }
+  const toggle = (id: string) =>
+    setSelected((current) => {
+      const next = new Set(current)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
   return (
-    <ul className="divide-y divide-edge rounded-md border border-edge">
-      {imports.map((imp) => (
-        <ImportedRow
-          key={imp.id}
-          imp={imp}
-          open={open === imp.id}
-          onToggle={() => setOpen(open === imp.id ? '' : imp.id)}
-          onOpenAlbum={onOpenAlbum}
-        />
-      ))}
-    </ul>
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          className="sm-button sm-button-primary"
+          type="button"
+          disabled={chosen.length === 0}
+          onClick={() => onOrganize(chosen)}
+        >
+          <FolderInput size={15} />
+          {chosen.length === 0
+            ? 'Review and assign'
+            : `Review and assign ${chosen.length} ${chosen.length === 1 ? 'song' : 'songs'}`}
+        </button>
+        <button
+          className="sm-button sm-button-quiet"
+          type="button"
+          disabled={unassigned.length === 0}
+          onClick={() => setSelected(new Set(unassigned.map((imp) => imp.id)))}
+        >
+          Select all not on an album ({unassigned.length})
+        </button>
+        {selected.size > 0 && (
+          <button className="sm-button sm-button-quiet" type="button" onClick={() => setSelected(new Set())}>
+            Clear
+          </button>
+        )}
+        <div className="ml-auto w-56">
+          <SelectField
+            label="Show"
+            value={show}
+            onChange={(v) => setShow(v as 'unassigned' | 'all')}
+            options={[
+              {value: 'all', label: `All imported (${imports.length})`},
+              {value: 'unassigned', label: `Not on an album yet (${unassigned.length})`},
+            ]}
+          />
+        </div>
+      </div>
+      {shown.length === 0 ? (
+        <p className="text-sm text-fg-muted">Every imported song is on an album.</p>
+      ) : (
+        <ul className="divide-y divide-edge rounded-md border border-edge">
+          {shown.map((imp) => (
+            <ImportedRow
+              key={imp.id}
+              imp={imp}
+              open={open === imp.id}
+              selected={selected.has(imp.id)}
+              onSelect={() => toggle(imp.id)}
+              onToggle={() => setOpen(open === imp.id ? '' : imp.id)}
+              onOpenAlbum={onOpenAlbum}
+            />
+          ))}
+        </ul>
+      )}
+    </div>
   )
 }
 
 function ImportedRow({
   imp,
   open,
+  selected,
+  onSelect,
   onToggle,
   onOpenAlbum,
 }: {
   imp: app.SunoImport
   open: boolean
+  selected: boolean
+  onSelect: () => void
   onToggle: () => void
   onOpenAlbum: (albumId: string, artistId: string) => void
 }) {
@@ -565,6 +763,13 @@ function ImportedRow({
   return (
     <li className="space-y-3 px-3 py-3">
       <div className="flex items-start gap-3">
+        <input
+          type="checkbox"
+          className="mt-4"
+          aria-label={'Select ' + (imp.title || imp.clipId)}
+          checked={selected}
+          onChange={onSelect}
+        />
         <Cover url={imp.artworkUrl || imp.coverUrl} name={imp.title} size={48} />
         <button type="button" className="min-w-0 flex-1 text-left" onClick={onToggle} aria-expanded={open}>
           <div className="flex flex-wrap items-center gap-2 text-sm">
@@ -586,7 +791,7 @@ function ImportedRow({
       </div>
 
       {open && (
-        <div className="space-y-3 pl-[60px]">
+        <div className="space-y-3 pl-[84px]">
           {imp.tracks.length > 0 && (
             <div className="flex flex-wrap gap-2">
               {imp.tracks.map((t) => (
