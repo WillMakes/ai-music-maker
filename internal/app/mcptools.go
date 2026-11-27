@@ -70,6 +70,9 @@ var mcpNotOffered = map[string]string{
 	"StartSunoAlbumRun":     "spends the producer's Suno credits and, when approved in the album's dialog, their download credits — a cost the producer approves there, not one an agent incurs for them",
 	"GetSunoAlbumRun":       "reads a run that lives in the window's process, which this server cannot see",
 	"CancelSunoAlbumRun":    "stops a run that lives in the window's process, which this server cannot reach",
+	"BrowseSunoLibrary":     "calls Suno with the window's sign-in, and a token refreshed from this process could rotate the window's out from under it; an assistant can list the library through Suno's own server under its own sign-in",
+	"ListSunoCollections":   "calls Suno with the window's sign-in, for BrowseSunoLibrary's reason",
+	"ImportSunoSongs":       "calls Suno with the window's sign-in and, when approved in the import page, spends the producer's download credits — a cost the producer approves there; list_suno_imports and assign_suno_import work on what it imported",
 }
 
 // mcpTool is one tool's definition and its implementation together.
@@ -592,6 +595,44 @@ func libraryTools() []mcpTool {
 			schema:      object(map[string]any{"id": text("the track id")}, "id"),
 			run: with(func(app *App, in idArg) map[string]any {
 				return answer(app.GetTrack(in.ID))
+			}),
+		},
+		{
+			name: "list_suno_imports",
+			description: "Songs imported from the producer's Suno library, newest first: Suno's title, " +
+				"exact style prompt, lyrics, song id and URL, when it was made, whether its audio is here, " +
+				"and the tracks made from it on albums. Importing itself is done in the window.",
+			binding: "ListSunoImports",
+			schema:  object(map[string]any{}),
+			run: with(func(app *App, _ noArgs) map[string]any {
+				return answer(app.ListSunoImports())
+			}),
+		},
+		{
+			name:        "get_suno_import",
+			description: "One imported Suno song, with Suno's whole original answer in raw.",
+			binding:     "GetSunoImport",
+			schema:      object(map[string]any{"id": text("the import id (sunoimp_…)")}, "id"),
+			run: with(func(app *App, in idArg) map[string]any {
+				return answer(app.GetSunoImport(in.ID))
+			}),
+		},
+		{
+			name: "assign_suno_import",
+			description: "Put an imported Suno song on an album: makes a track there with Suno's title, " +
+				"exact style prompt and lyrics, a provenance note, and the audio as its take when the " +
+				"import has it. The import keeps its original either way. Assigning it to an album it " +
+				"is on already changes nothing; to a second album it makes a second track. Spends nothing.",
+			binding: "AssignSunoImport",
+			schema: object(map[string]any{
+				"importId": text("the import id"),
+				"albumId":  text("the album to put it on"),
+			}, "importId", "albumId"),
+			run: with(func(app *App, in struct {
+				ImportID string `json:"importId"`
+				AlbumID  string `json:"albumId"`
+			}) map[string]any {
+				return answer(app.AssignSunoImport(in.ImportID, in.AlbumID))
 			}),
 		},
 		{

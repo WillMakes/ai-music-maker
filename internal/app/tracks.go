@@ -42,8 +42,12 @@ type Track struct {
 	// picker, which lists tracks by the record they belong to.
 	AlbumName  string `json:"albumName"`
 	ArtistName string `json:"artistName"`
-	CreatedAt  string `json:"createdAt"`
-	UpdatedAt  string `json:"updatedAt"`
+	// SunoImportID is the imported Suno song this track was made from
+	// (sunoimport.go), "" for a track written here. Read-only: joined, never
+	// saved, so SaveTrack cannot sever a track from where it came from.
+	SunoImportID string `json:"sunoImportId"`
+	CreatedAt    string `json:"createdAt"`
+	UpdatedAt    string `json:"updatedAt"`
 }
 
 // TrackFile is one finished file under a track.
@@ -179,7 +183,8 @@ func (a *App) defaultTrackLength() int {
 
 const trackColumns = `t.id, t.album_id, t.name, t.position, t.target_seconds,
 	t.prompt, t.lyrics, t.notes, t.created_at, t.updated_at,
-	COALESCE(al.name, ''), COALESCE(ar.name, '')`
+	COALESCE(al.name, ''), COALESCE(ar.name, ''),
+	COALESCE((SELECT it.import_id FROM suno_import_tracks it WHERE it.track_id = t.id LIMIT 1), '')`
 
 const trackJoins = `FROM tracks t
 	LEFT JOIN albums al ON al.id = t.album_id
@@ -189,7 +194,7 @@ func scanTrack(scan func(...any) error) (Track, error) {
 	t := Track{Files: []TrackFile{}}
 	err := scan(&t.ID, &t.AlbumID, &t.Name, &t.Position, &t.TargetSeconds,
 		&t.Prompt, &t.Lyrics, &t.Notes, &t.CreatedAt, &t.UpdatedAt,
-		&t.AlbumName, &t.ArtistName)
+		&t.AlbumName, &t.ArtistName, &t.SunoImportID)
 	return t, err
 }
 

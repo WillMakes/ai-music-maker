@@ -281,6 +281,47 @@ CREATE TABLE IF NOT EXISTS track_files (
 	at       TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_track_files_track ON track_files(track_id, at);
+-- Songs imported from the producer's Suno library (see sunoimport.go), one row
+-- per Suno clip — the UNIQUE clip_id is what makes importing the same song
+-- again a no-op, from the window or the MCP server alike. Not tracks: an
+-- import is the record of what Suno made, kept exactly (raw is Suno's whole
+-- answer), and a track made from it is the producer's to change.
+CREATE TABLE IF NOT EXISTS suno_imports (
+	id                TEXT PRIMARY KEY,
+	clip_id           TEXT NOT NULL UNIQUE,
+	source            TEXT NOT NULL DEFAULT 'suno',
+	title             TEXT NOT NULL DEFAULT '',
+	style             TEXT NOT NULL DEFAULT '',
+	negative_style    TEXT NOT NULL DEFAULT '',
+	lyrics            TEXT NOT NULL DEFAULT '',
+	model             TEXT NOT NULL DEFAULT '',
+	kind              TEXT NOT NULL DEFAULT '',
+	description       TEXT NOT NULL DEFAULT '',
+	seconds           REAL NOT NULL DEFAULT 0,
+	handle            TEXT NOT NULL DEFAULT '',
+	visibility        TEXT NOT NULL DEFAULT '',
+	song_url          TEXT NOT NULL DEFAULT '',
+	cover_url         TEXT NOT NULL DEFAULT '',
+	cover_file        TEXT NOT NULL DEFAULT '',
+	made_from         TEXT NOT NULL DEFAULT '[]',
+	source_created_at TEXT NOT NULL DEFAULT '',
+	audio_state       TEXT NOT NULL DEFAULT 'none',
+	audio_note        TEXT NOT NULL DEFAULT '',
+	audio_path        TEXT NOT NULL DEFAULT '',
+	audio_bytes       INTEGER NOT NULL DEFAULT 0,
+	raw               TEXT NOT NULL DEFAULT '',
+	imported_at       TEXT NOT NULL DEFAULT '',
+	updated_at        TEXT NOT NULL DEFAULT ''
+);
+-- The tracks made from an import, on as many albums as it was assigned to.
+-- Reads join through tracks, so a deleted track's row is simply never shown.
+CREATE TABLE IF NOT EXISTS suno_import_tracks (
+	import_id TEXT NOT NULL,
+	track_id  TEXT NOT NULL,
+	at        TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (import_id, track_id)
+);
+CREATE INDEX IF NOT EXISTS idx_suno_import_tracks_track ON suno_import_tracks(track_id);
 -- Playlists (#107): a name, and tracks from any album in an order of the
 -- producer's choosing (see playlists.go). The tracks are referenced, never
 -- copied — a playlist is a way of listening to the library, and a rename or a

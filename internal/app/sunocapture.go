@@ -136,6 +136,9 @@ func (a *App) captureSunoPlay(play SunoPlay, write func(dest string) error) (Sun
 	if _, err := a.importTrackFile(track.ID, temp, label, play.ClipID); err != nil {
 		return SunoCapture{}, err
 	}
+	// A song imported without its audio (it wanted a download credit) has it
+	// now, for nothing.
+	a.adoptSunoImportAudio(play.ClipID)
 	out, err := a.describeCapture("filed", track.ID)
 	out.Message = fmt.Sprintf("Recorded onto %s — %s.", out.TrackName, out.AlbumName)
 	return out, err
@@ -185,6 +188,13 @@ func writeWAV(body io.Reader) func(dest string) error {
 func (a *App) trackForSunoPlay(play SunoPlay) (Track, bool, error) {
 	if id := strings.TrimSpace(play.TrackID); id != "" {
 		if track, err := a.store.track(id); err == nil {
+			return track, true, nil
+		}
+	}
+	// A song imported from Suno and put on an album is known by its clip, which
+	// is as certain as the extension's own track: the newest track made from it.
+	if imp, found, err := a.store.sunoImportByClip(play.ClipID); err == nil && found && len(imp.Tracks) > 0 {
+		if track, err := a.store.track(imp.Tracks[len(imp.Tracks)-1].TrackID); err == nil {
 			return track, true, nil
 		}
 	}

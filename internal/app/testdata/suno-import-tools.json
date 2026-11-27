@@ -1,0 +1,252 @@
+{
+  "server": "Suno 5fa774a",
+  "read": "2026-11-26T23:41:58-05:00",
+  "note": "Verbatim from Suno tools/list through the app sign-in; the tools sunoimport.go calls.",
+  "tools": [
+    {
+      "name": "account-usage",
+      "title": "Get account usage",
+      "description": "Get account usage\n\nReturns the account's plan and current usage against metered features. For a suno.com sign-in, `suno_account` reports song-generation credits: uploads, library reads and organizing spend none, and uploads have no count limit.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      }
+    },
+    {
+      "name": "audio-download",
+      "title": "Download audio",
+      "description": "Download audio\n\nReturns a URL for one of the signed-in suno.com user's own songs, as `mp3`\n(default) or `wav`, under suno.com's own download rules and download\ncredits. Requires the `audio.download` feature. Only for a suno.com user\nwhose token grants `download`; an API key gets 403.\n\nCall without `confirm` first. If the answer is `requires_credit`, the\ndownload would spend one of the user's download credits: ask the user,\nand only with their approval call again with `confirm: true`. Any format\nmay answer `processing` while suno.com prepares the file, including for a\nsong that is still finishing; call again, no more than once a second. The\n`audio-download` MCP tool waits out `processing` itself for up to about 50\nseconds: if it still answers `processing`, call audio-download again, never\naudio-wait.\n\n`url` saves the file under the song's title. Hosts that show apps render a\ndownload button for it; elsewhere, share or fetch `url`.\n\nRefusals from suno.com carry a `reason` alongside `error` and `code`:\n`quota_exhausted` (402, `insufficient_credits`), `no_permission` (403,\n`forbidden`), `plan_required` (403, `feature_not_on_plan`), `invalid_asset`\n(404, `not_found`), `format_unsupported` / `invalid_format` (400,\n`invalid_request`), `rate_limited` (429, `rate_limited`; back off) and\n`daily_limit_exceeded` (429, `quota_exceeded`; stop until it resets).",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "confirm": {
+            "default": false,
+            "description": "Spend a download credit if the song needs one. Send only after the user approves a `requires_credit` answer.",
+            "type": "boolean"
+          },
+          "format": {
+            "default": "mp3",
+            "enum": [
+              "mp3",
+              "wav"
+            ],
+            "type": "string"
+          },
+          "id": {
+            "description": "Audio clip ID.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "audio-retrieve",
+      "title": "Retrieve audio",
+      "description": "Retrieve audio\n\nRetrieves the current state of an audio clip. Poll after any creation call.\nA generated clip is playable once `status` reaches `streaming`: play it\nthrough `GET /v0/audio/{id}/stream`, or share `song_url` when it is present.\nKeep polling until `complete` or `error` only when you need the finished\nfile or its duration. It reads one clip per call, by `id`; through MCP,\naudio-wait takes several clips' `ids` at once. A suno.com song's `metadata`\nalso carries the settings its Song Details shows: `model`, `negative_style`,\n`max_mode` and `controls`. A suno.com song also carries its `play_count`,\n`like_count` and `comment_count`, and the user's own song names what it was\nmade from in `cover_audio_id`, `extend_audio_id`, `mashup_clip_ids` or\n`reference_audio_ids`.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "Audio clip ID.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "library-list",
+      "title": "List suno.com songs",
+      "description": "List suno.com songs\n\nFor a user signed in with Suno whose token grants `library:read`: lists the\nfinished songs in their suno.com library, newest first, as My Songs does. Each\nitem is the audio-retrieve object, with its `play_count`, `like_count` and\n`comment_count` and, for a cover, extension or mashup, the song it was made\nfrom; play it at its `song_url`. Page with\n`next_cursor`. Pass `workspace_id` to list what is in a workspace, and `liked`,\n`visibility`, `downloaded` or `origin` to filter as My Songs does. For songs the\nuser liked by anyone, use library-liked. Through MCP, items leave out\n`metadata.lyrics`; audio-retrieve returns them for the user's own songs. An\nAPI-key account, or a token without the scope, gets a 403.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "description": "The `next_cursor` of the previous page.",
+            "type": "string"
+          },
+          "downloaded": {
+            "default": false,
+            "description": "Only songs the user has downloaded, or exported from Studio.",
+            "type": "boolean"
+          },
+          "liked": {
+            "default": false,
+            "description": "Only the user's own songs they have liked.",
+            "type": "boolean"
+          },
+          "limit": {
+            "default": 10,
+            "maximum": 50,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "origin": {
+            "description": "Only songs made this way, as My Songs' type filter names it.",
+            "enum": [
+              "upload",
+              "cover",
+              "extension",
+              "remaster"
+            ],
+            "type": "string"
+          },
+          "visibility": {
+            "description": "Only public songs, or only private ones.",
+            "enum": [
+              "public",
+              "private"
+            ],
+            "type": "string"
+          },
+          "workspace_id": {
+            "description": "Only the user's own songs filed in this workspace, from workspaces-list. Collaborators' songs in a shared workspace are not listed.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "name": "library-search",
+      "title": "Search suno.com songs",
+      "description": "Search suno.com songs\n\nFor a user signed in with Suno whose token grants `library:search`: lists the\nfinished songs in their suno.com library whose title or style contains `query`,\nnewest first. Use it to find a song the user names. Items, paging and filters are\nthose of library-list. An API-key account, or a token without the scope, gets a 403.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "description": "The `next_cursor` of the previous page.",
+            "type": "string"
+          },
+          "downloaded": {
+            "default": false,
+            "description": "Only songs the user has downloaded, or exported from Studio.",
+            "type": "boolean"
+          },
+          "liked": {
+            "default": false,
+            "description": "Only the user's own songs they have liked.",
+            "type": "boolean"
+          },
+          "limit": {
+            "default": 10,
+            "maximum": 50,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "origin": {
+            "description": "Only songs made this way, as My Songs' type filter names it.",
+            "enum": [
+              "upload",
+              "cover",
+              "extension",
+              "remaster"
+            ],
+            "type": "string"
+          },
+          "query": {
+            "description": "Text the song's title or style contains.",
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "visibility": {
+            "description": "Only public songs, or only private ones.",
+            "enum": [
+              "public",
+              "private"
+            ],
+            "type": "string"
+          },
+          "workspace_id": {
+            "description": "Only the user's own songs filed in this workspace, from workspaces-list. Collaborators' songs in a shared workspace are not listed.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "name": "playlists-list",
+      "title": "List playlists",
+      "description": "List playlists\n\nLists the playlists the signed-in suno.com user owns, most recently updated\nfirst. Pass `next_cursor` back as `cursor`, with the same `query`, for the next\npage; it is absent on the last. Use `query` to find a playlist the user names.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "type": "string"
+          },
+          "limit": {
+            "default": 25,
+            "maximum": 50,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "query": {
+            "description": "Text the playlist's name contains, ignoring case.",
+            "maxLength": 200,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "name": "playlists-list-clips",
+      "title": "List the songs in a playlist",
+      "description": "List the songs in a playlist\n\nLists the songs in a playlist the signed-in suno.com user owns, in the\nplaylist's order. Each item is the audio-retrieve object with the creator's\n`handle`; play it at its `song_url`. Songs since hidden, trashed, or by a creator\nwho blocked the user are left out, so a page can be short; keep paging with\n`next_cursor`. Through MCP, items leave out `metadata.lyrics`. Another user's\nplaylist, an album, or an unknown id returns 404.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "description": "The `next_cursor` of the previous page.",
+            "type": "string"
+          },
+          "id": {
+            "description": "Playlist ID, from playlists-list.",
+            "type": "string"
+          },
+          "limit": {
+            "default": 10,
+            "maximum": 50,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "workspaces-list",
+      "title": "List workspaces",
+      "description": "List workspaces\n\nLists the workspaces the signed-in suno.com user owns or was invited to, most\nrecent activity first. Pass `next_cursor` back as `cursor`, with the same\n`query`, for the next page; it is absent on the last. Songs in no workspace are\nnot listed as one. Use `query` to find a workspace the user names.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "cursor": {
+            "type": "string"
+          },
+          "query": {
+            "description": "Text the workspace's name contains, ignoring case.",
+            "maxLength": 200,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    }
+  ]
+}

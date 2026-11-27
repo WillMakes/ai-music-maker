@@ -307,7 +307,9 @@ func (a *App) StartSunoAlbumRun(albumID string, opts SunoRunOptions) (SunoAlbumR
 	chosen := []Track{}
 	if len(opts.TrackIDs) == 0 {
 		for _, t := range tracks {
-			if len(t.Files) == 0 {
+			// A track imported from Suno is a song that exists there already;
+			// making it again would pay for a copy of what the producer has.
+			if len(t.Files) == 0 && t.SunoImportID == "" {
 				chosen = append(chosen, t)
 			}
 		}
@@ -323,7 +325,7 @@ func (a *App) StartSunoAlbumRun(albumID string, opts SunoRunOptions) (SunoAlbumR
 		}
 	}
 	if len(chosen) == 0 {
-		return SunoAlbumRun{}, errors.New("no tracks to make — every track has a take, or none was chosen")
+		return SunoAlbumRun{}, errors.New("no tracks to make — every track has a take or was imported from Suno, or none was chosen")
 	}
 	for _, t := range chosen {
 		if strings.TrimSpace(t.Prompt) == "" && strings.TrimSpace(t.Lyrics) == "" {
@@ -531,24 +533,9 @@ func clip(s string, n int) string {
 // and the fresh list is kept, so Settings shows it too — or else from the list
 // stored at the last sign-in. nil means neither said, and nothing is dropped.
 func (a *App) sunoToolInputs(ctx context.Context, client toolCaller, name string) map[string]bool {
-	var tools []mcpclient.Tool
-	if lister, ok := client.(toolLister); ok {
-		listCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		live, err := lister.ListTools(listCtx)
-		cancel()
-		if err == nil {
-			tools = live
-			_, _ = a.updateMCPServer(sunoServerID, func(r *mcpServerRecord) { r.Tools, r.ToolsAt = live, nowStamp() })
-		} else {
-			log.Printf("aimusicmaker: could not read Suno's tools, using the stored list: %v", err)
-		}
-	}
-	if tools == nil {
-		if record, err := a.mcpServerRecord(sunoServerID); err == nil {
-			tools = record.Tools
-		}
-	}
-	for _, tool := range tools {
+	// Always read fresh (maxAge 0): a run is about to spend credits, and a
+	// minute-old list is the one that let clip_count through.
+	for _, tool := range a.sunoListedTools(ctx, client, 0) {
 		if tool.Name == name {
 			return declaredInputs(tool.InputSchema)
 		}
@@ -821,7 +808,7 @@ func (a *App) fileSunoClip(ctx context.Context, client toolCaller, t Track, clip
 		return a.fileIDForClip(already, clipID), nil
 	}
 
-	link, err := a.sunoDownloadURL(ctx, client, clipID)
+	link, err := a.sunoDownloadURL(ctx, client, clipID, true)
 	if err != nil {
 		return "", err
 	}
@@ -867,10 +854,11 @@ func (a *App) fileIDForClip(trackID, clipID string) string {
 	return ""
 }
 
-// sunoDownloadURL asks audio-download for the file. Called with confirm only
-// because the producer approved the download credit when starting the run —
-// the tool's own rule is to ask first, and the dialog is where that was asked.
-func (a *App) sunoDownloadURL(ctx context.Context, client toolCaller, clipID string) (string, error) {
+// sunoDownloadURL asks audio-download for the file. spend says the producer
+// approved a download credit for it — in the album dialog, or the import's
+// own approval — and only then is a requires_credit answer confirmed; without
+// it the answer is errSunoNeedsCredit, and nothing was spent asking.
+func (a *App) sunoDownloadURL(ctx context.Context, client toolCaller, clipID string, spend bool) (string, error) {
 	confirm := false
 	for attempt := 0; attempt < 8; attempt++ {
 		args := map[string]any{"id": clipID, "format": "mp3"}
@@ -897,6 +885,9 @@ func (a *App) sunoDownloadURL(ctx context.Context, client toolCaller, clipID str
 		case answer.URL != "":
 			return answer.URL, nil
 		case answer.Status == "requires_credit" && !confirm:
+			if !spend {
+				return "", errSunoNeedsCredit
+			}
 			confirm = true
 		case answer.Status == "processing":
 			// The tool has already waited about fifty seconds; ask again.
