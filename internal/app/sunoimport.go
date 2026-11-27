@@ -109,6 +109,10 @@ type SunoSong struct {
 	CoverURL   string  `json:"coverUrl"`
 	// ImportID is set when this song was imported already.
 	ImportID string `json:"importId"`
+	// Library is whether the song is here already — imported, a take, made
+	// here, or matched by an older record — or needs the producer to say
+	// (sunomatch.go).
+	Library SunoLibraryMatch `json:"library"`
 }
 
 // SunoBrowseQuery is which page of the library to list.
@@ -461,17 +465,22 @@ func (a *App) browseSuno(ctx context.Context, client toolCaller, q SunoBrowseQue
 	for _, c := range items {
 		ids = append(ids, strings.ToLower(c.ID))
 	}
-	imported, err := a.store.sunoImportIDs(ids)
+	idx, err := a.store.loadSunoMatchIndex(ids)
 	if err != nil {
 		return SunoBrowsePage{}, err
 	}
 	for _, c := range items {
 		id := strings.ToLower(c.ID)
-		out.Songs = append(out.Songs, SunoSong{
+		song := SunoSong{
 			ClipID: id, Title: c.Title, Style: c.style(), Seconds: c.Metadata.Duration,
 			Model: c.Metadata.Model, Kind: c.Metadata.Type, Status: c.Status, Visibility: c.Visibility,
-			CreatedAt: c.CreatedAt, SongURL: c.SongURL, CoverURL: c.CoverImageURL, ImportID: imported[id],
-		})
+			CreatedAt: c.CreatedAt, SongURL: c.SongURL, CoverURL: c.CoverImageURL,
+		}
+		if imp, ok := idx.imports[id]; ok {
+			song.ImportID = imp.ID
+		}
+		song.Library = idx.match(id, song.Title, song.Style, song.Seconds)
+		out.Songs = append(out.Songs, song)
 	}
 	return out, nil
 }
@@ -849,6 +858,14 @@ func (a *App) importOneSuno(ctx context.Context, client toolCaller, clipID strin
 	item.Message = "Imported."
 	if filedTrack != "" {
 		_ = a.store.addSunoImportTrack(imp.ID, filedTrack)
+	}
+	// A song made here by an album run, or matched to its track by the
+	// producer, is that track's: the import says so, so organizing it later
+	// offers the album it is on rather than making a second track of it.
+	if made, err := a.store.sunoTrackClipTracks(clipID); err == nil {
+		for _, trackID := range made {
+			_ = a.store.addSunoImportTrack(imp.ID, trackID)
+		}
 	}
 	if opts.Audio && imp.AudioState != sunoAudioFiled {
 		state, note, spent := a.fetchSunoImportAudio(ctx, client, imp, opts, budget)
@@ -1346,32 +1363,6 @@ func (s *Store) listSunoImports() ([]SunoImport, error) {
 		}
 	}
 	return out, nil
-}
-
-// sunoImportIDs maps each clip that has been imported to its import.
-func (s *Store) sunoImportIDs(clipIDs []string) (map[string]string, error) {
-	out := map[string]string{}
-	if s == nil || s.db == nil || len(clipIDs) == 0 {
-		return out, nil
-	}
-	args := make([]any, len(clipIDs))
-	for i, id := range clipIDs {
-		args[i] = id
-	}
-	rows, err := s.db.Query(`SELECT clip_id, id FROM suno_imports WHERE clip_id IN (?`+
-		strings.Repeat(", ?", len(clipIDs)-1)+`)`, args...)
-	if err != nil {
-		return out, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var clipID, id string
-		if err := rows.Scan(&clipID, &id); err != nil {
-			return out, err
-		}
-		out[clipID] = id
-	}
-	return out, rows.Err()
 }
 
 func (s *Store) addSunoImportTrack(importID, trackID string) error {

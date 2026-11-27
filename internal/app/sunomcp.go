@@ -389,6 +389,12 @@ func (a *App) runSunoAlbum(ctx context.Context, run *sunoRun, client toolCaller,
 			continue
 		}
 		submitted[i] = ids
+		// Kept as soon as Suno names them, not only once a take is filed: a run
+		// without downloads, or one stopped before them, made songs that are
+		// this track's all the same, and the Suno browser should say so.
+		if err := a.store.recordSunoRunClips(t.ID, run.snapshot().ID, ids); err != nil {
+			log.Printf("aimusicmaker: could not record %s's Suno songs: %v", t.Name, err)
+		}
 		a.updateSunoTrack(run, i, func(tr *SunoTrackRun) {
 			tr.State = sunoTrackGenerating
 			for _, id := range ids {

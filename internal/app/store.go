@@ -322,6 +322,21 @@ CREATE TABLE IF NOT EXISTS suno_import_tracks (
 	PRIMARY KEY (import_id, track_id)
 );
 CREATE INDEX IF NOT EXISTS idx_suno_import_tracks_track ON suno_import_tracks(track_id);
+-- Which Suno clips belong to which track when no take says so (see
+-- sunomatch.go): source 'run' is a clip "Create via Suno MCP" made for the
+-- track, recorded as Suno answered with its id, so a song made here and never
+-- downloaded is still known for this track's; 'linked' is the producer saying
+-- a song is this track's; 'rejected' is the producer saying it is not, which
+-- keeps a title match from offering that track again.
+CREATE TABLE IF NOT EXISTS suno_track_clips (
+	clip_id  TEXT NOT NULL,
+	track_id TEXT NOT NULL,
+	source   TEXT NOT NULL DEFAULT 'run',
+	run_id   TEXT NOT NULL DEFAULT '',
+	at       TEXT NOT NULL DEFAULT '',
+	PRIMARY KEY (clip_id, track_id)
+);
+CREATE INDEX IF NOT EXISTS idx_suno_track_clips_track ON suno_track_clips(track_id);
 -- What an import's audio measured (see soundprofile.go), one row per import.
 -- Its own table so measuring never writes to suno_imports, which is Suno's
 -- record and stays exactly as it came. Only a successful measurement is kept;

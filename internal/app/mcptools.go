@@ -73,6 +73,7 @@ var mcpNotOffered = map[string]string{
 	"BrowseSunoLibrary":     "calls Suno with the window's sign-in, and a token refreshed from this process could rotate the window's out from under it; an assistant can list the library through Suno's own server under its own sign-in",
 	"ListSunoCollections":   "calls Suno with the window's sign-in, for BrowseSunoLibrary's reason",
 	"CancelSunoImport":      "stops an import that lives in the window's process, which this server cannot reach",
+	"ResolveSunoSongMatch":  "answers the question the Suno browser asks about a song it listed through the window's sign-in, which this server cannot list (BrowseSunoLibrary's reason); the producer settles it beside the song",
 	"ImportSunoSongs":       "calls Suno with the window's sign-in and, when approved in the import page, spends the producer's download credits — a cost the producer approves there; list_suno_imports and assign_suno_import work on what it imported",
 }
 
