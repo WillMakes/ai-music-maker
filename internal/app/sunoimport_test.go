@@ -167,12 +167,19 @@ func (f *importFake) CallTool(_ context.Context, name string, args any) (mcpclie
 			next = "page-2"
 		}
 		return result(map[string]any{"items": items, "next_cursor": next}), nil
+	// The live shapes: each list under its own name, workspaces paged by a
+	// page-number cursor, playlists in one answer with no cursor.
 	case "workspaces-list":
-		return result(map[string]any{"items": []map[string]any{
+		if in["cursor"] == "2" {
+			return result(map[string]any{"workspaces": []map[string]any{
+				{"id": "ws-2", "name": "chillwave", "clip_count": 60, "description": ""}}}), nil
+		}
+		return result(map[string]any{"next_cursor": "2", "workspaces": []map[string]any{
 			{"id": "ws-1", "name": "Primlocked", "clip_count": 25, "description": ""}}}), nil
 	case "playlists-list":
-		return result(map[string]any{"items": []map[string]any{
-			{"id": "pl-1", "name": "Deep Vibes Vol 1.", "clip_count": 10, "visibility": "public"}}}), nil
+		return result(map[string]any{"playlists": []map[string]any{
+			{"id": "pl-1", "name": "Deep Vibes Vol 1.", "clip_count": 10, "visibility": "public",
+				"playlist_url": "https://suno.com/playlist/pl-1"}}}), nil
 	}
 	return mcpclient.ToolResult{}, fmt.Errorf("unexpected tool %s", name)
 }
@@ -616,7 +623,8 @@ func TestSunoBrowseSendsOnlyWhatTheLiveSchemaDeclares(t *testing.T) {
 	}
 
 	collections, err := app.ListSunoCollections()
-	if err != nil || len(collections.Workspaces) != 1 || collections.Workspaces[0].Name != "Primlocked" ||
+	if err != nil || len(collections.Workspaces) != 2 || collections.Workspaces[0].Name != "Primlocked" ||
+		collections.Workspaces[1].ID != "ws-2" ||
 		len(collections.Playlists) != 1 || collections.Playlists[0].Count != 10 {
 		t.Errorf("collections = %+v %v", collections, err)
 	}

@@ -31,6 +31,7 @@ import {PlaylistDetails} from './views/PlaylistDetails'
 import {Settings} from './views/Settings'
 import {SkillDetails} from './views/SkillDetails'
 import {Skills} from './views/Skills'
+import {SunoImports} from './views/SunoImports'
 
 /**
  * A place in the app: the view, plus whatever that view needs to know which
@@ -365,6 +366,12 @@ export default function App() {
                   go({view: 'album-details', albumId, trackId})
                 }
                 onDeleted={() => go(HOME)}
+              />
+            )}
+
+            {current.view === 'suno-imports' && (
+              <SunoImports
+                onOpenAlbum={(albumId, artistId) => go({view: 'album-details', albumId, artistId})}
               />
             )}
 

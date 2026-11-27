@@ -6,8 +6,10 @@
 /** Seconds as m:ss — how a track length is written everywhere. */
 export function duration(seconds: number): string {
   if (!seconds || seconds < 0) return '—'
-  const minutes = Math.floor(seconds / 60)
-  const rest = Math.round(seconds % 60)
+  // Rounded whole first: rounding the remainder turned 359.8 s into "5:60".
+  const whole = Math.round(seconds)
+  const minutes = Math.floor(whole / 60)
+  const rest = whole % 60
   return `${minutes}:${String(rest).padStart(2, '0')}`
 }
 

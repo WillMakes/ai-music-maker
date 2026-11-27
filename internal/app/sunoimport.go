@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -512,19 +513,24 @@ func (a *App) sunoCollections(ctx context.Context, client toolCaller) (SunoColle
 				}
 				break
 			}
+			// Live, each list is under its own name ("workspaces",
+			// "playlists"); "items" is what the song listings use, read too
+			// in case Suno makes them agree.
+			type entry struct {
+				ID        string `json:"id"`
+				Name      string `json:"name"`
+				ClipCount int    `json:"clip_count"`
+			}
 			var answer struct {
-				Items []struct {
-					ID        string `json:"id"`
-					Name      string `json:"name"`
-					ClipCount int    `json:"clip_count"`
-				} `json:"items"`
-				Workspaces []json.RawMessage `json:"workspaces"`
-				NextCursor string            `json:"next_cursor"`
+				Workspaces []entry `json:"workspaces"`
+				Playlists  []entry `json:"playlists"`
+				Items      []entry `json:"items"`
+				NextCursor string  `json:"next_cursor"`
 			}
 			if err := res.Decode(&answer); err != nil {
 				break
 			}
-			for _, it := range answer.Items {
+			for _, it := range slices.Concat(answer.Workspaces, answer.Playlists, answer.Items) {
 				*kind.into = append(*kind.into, SunoCollection{ID: it.ID, Name: it.Name, Count: it.ClipCount})
 			}
 			if answer.NextCursor == "" || answer.NextCursor == cursor {

@@ -1,5 +1,6 @@
 import {useState} from 'react'
 import {
+  Download,
   ListMusic,
   Music4,
   Plus,
@@ -191,6 +192,15 @@ export function Sidebar({
       </div>
 
       <div className="flex flex-col gap-0.5 border-t border-edge p-2">
+        {/* Songs made in Suno rather than here arrive on this page first and
+            go onto albums from it, so it is a place of its own, not a panel
+            of one album's. */}
+        <FootRow
+          icon={<Download size={14} aria-hidden />}
+          label="Suno imports"
+          active={section === 'suno-imports'}
+          onClick={() => onGo({view: 'suno-imports'})}
+        />
         <FootRow
           icon={<Sparkles size={14} aria-hidden />}
           label="Skills"

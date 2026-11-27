@@ -221,7 +221,10 @@ function StartDialog({
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [selected, setSelected] = useState<Set<string>>(
-    () => new Set(tracks.filter((t) => t.files.length === 0).map((t) => t.id)),
+    // A track imported from Suno is already a song there; making it again
+    // would pay for a copy, so it starts unticked.
+    () =>
+      new Set(tracks.filter((t) => t.files.length === 0 && !t.sunoImportId).map((t) => t.id)),
   )
   const [model, setModel] = useState('')
   const [download, setDownload] = useState(false)
@@ -330,6 +333,9 @@ function StartDialog({
                       {' '}
                       · has {track.files.length === 1 ? 'a take' : `${track.files.length} takes`}
                     </span>
+                  )}
+                  {track.sunoImportId && (
+                    <span className="text-xs text-fg-muted"> · imported from Suno</span>
                   )}
                   {!track.prompt.trim() && !track.lyrics.trim() && (
                     <span className="text-xs text-danger"> · no style or lyrics yet</span>

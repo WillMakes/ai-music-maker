@@ -51,6 +51,36 @@ sends audio-create only the arguments the listed `inputSchema` declares,
 logging any it drops; a refusal naming an unknown argument is retried once
 without it.
 
+## Importing songs from the library (read 2026-11-26, server `Suno 5fa774a`)
+
+The server now lists **61 tools**; the per-tool listing below is still the
+32 read on 2026-10-31. What the import (`internal/app/sunoimport.go`) relies
+on was re-read live on 2026-11-26 through the app's own sign-in, and those
+definitions are kept verbatim in
+`internal/app/testdata/suno-import-tools.json`, which the tests run against.
+
+- **library-list / library-search** answer `{"items": [...], "next_cursor"}`,
+  each item the audio-retrieve object without `metadata.lyrics`. Schemas are
+  unchanged from below (`additionalProperties: false`).
+- **playlists-list-clips** takes only `id`, `cursor`, `limit`.
+- **workspaces-list** answers `{"workspaces": [...], "next_cursor": "2"}` and
+  **playlists-list** `{"playlists": [...]}` — each list under its own name,
+  not `items`. playlists-list now also takes `limit` and `query`.
+- **audio-retrieve** has the lyrics (`null` for an instrumental), the full
+  style (up to 1000 characters), `cover_image_url` / `cover_image_large_url`,
+  `created_at`, and for a remix `cover_audio_id`, `extend_audio_id`,
+  `mashup_clip_ids` or `reference_audio_ids`. An unknown id is a tool error
+  `{"error":"audio not found","code":"not_found"}`.
+- **audio-download** without `confirm` answered, for one of the account's
+  own finished songs, `{"status":"requires_credit","credits_remaining":7,…}`
+  — so audio costs **one download credit per song**, and asking costs
+  nothing. The import confirms only within a count the producer approved.
+- Covers are on Suno's public CDN (`cdn1/cdn2.suno.ai`), fetched with no
+  token, at no cost.
+- audio-retrieve also names `GET /v0/audio/{id}/stream` for playback. The app
+  does not use it to save files: that would step around the download credit
+  Suno charges for the file.
+
 ## Tools (32)
 
 Names below carry Claude Code's `mcp__suno__` prefix; on the wire the name is

@@ -25,6 +25,7 @@ export type ViewId =
   | 'artist-details'
   | 'album-details'
   | 'playlist-details'
+  | 'suno-imports'
   | 'queue'
   | 'now-playing'
   | 'skills'
@@ -47,6 +48,7 @@ export const ROUTE_TITLES: Record<ViewId, string> = {
   'artist-details': 'Artist',
   'album-details': 'Album',
   'playlist-details': 'Playlist',
+  'suno-imports': 'Suno imports',
   queue: 'Queue',
   'now-playing': 'Now Playing',
   skills: 'Skills',
@@ -77,6 +79,7 @@ export const SECTION_OF: Record<ViewId, ViewId> = {
   'album-details': 'artists',
   // A playlist is lit by its own row in the rail (#107), as an artist is.
   'playlist-details': 'playlist-details',
+  'suno-imports': 'suno-imports',
   // The player's pages belong to no rail section; Home is the least wrong
   // thing to keep lit while one is open.
   queue: 'dashboard',
