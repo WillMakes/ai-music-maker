@@ -10,6 +10,7 @@ import {
   ListSunoCollections,
   ListSunoImports,
   OpenURL,
+  ResolveSunoSongMatch,
 } from '../../wailsjs/go/app/App'
 import {app} from '../../wailsjs/go/models'
 import {EventsOn} from '../../wailsjs/runtime/runtime'
@@ -24,6 +25,17 @@ import {useLibrary} from '../library/LibraryProvider'
 import {useDataChanged} from '../lib/dataChanged'
 import {toMessage} from '../lib/errors'
 import {duration, when} from '../lib/format'
+import {
+  countSongs,
+  FILTERS,
+  importPlan,
+  type LibraryFilter,
+  resolved,
+  selectNew,
+  shownBy,
+  songState,
+  trackLabel,
+} from '../lib/sunoLibrary'
 import {Cover} from './ArtistDetails'
 import {SoundProfileList, SoundProfileReview, SoundProfileSetup} from './SoundProfiles'
 import {SunoOrganizer} from './SunoOrganizer'
@@ -230,6 +242,10 @@ function LibraryBrowser({
   const [error, setError] = useState('')
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [importing, setImporting] = useState(false)
+  // Starts on what is left to bring in: the producer comes here to import,
+  // and the songs already here are what made the list hard to read.
+  const [filter, setFilter] = useState<LibraryFilter>('not_imported')
+  const [resolveError, setResolveError] = useState('')
 
   useEffect(() => {
     ListSunoCollections()
@@ -273,7 +289,20 @@ function LibraryBrowser({
       else next.add(id)
       return next
     })
-  const chosen = songs.filter((s) => selected.has(s.clipId))
+  const counts = useMemo(() => countSongs(songs), [songs])
+  const shown = songs.filter((s) => shownBy(s, filter))
+  // Selected, shown and not here already: nothing hidden by the filter, and
+  // nothing in the library, is ever imported by the button.
+  const {chosen, hidden, review} = importPlan(songs, selected, filter)
+  const resolve = async (song: app.SunoSong, track: app.SunoMatchTrack, decision: 'link' | 'reject' | 'clear') => {
+    setResolveError('')
+    try {
+      await ResolveSunoSongMatch(song.clipId, track.trackId, decision)
+      setSongs((current) => current.map((s) => (s.clipId === song.clipId ? resolved(s, track, decision) : s)))
+    } catch (err) {
+      setResolveError(toMessage(err))
+    }
+  }
   // The collection being browsed, which is the nearest thing Suno has to an
   // album name for what is imported from it.
   const fromName = source.startsWith('ws:')
@@ -343,12 +372,11 @@ function LibraryBrowser({
         <button
           className="sm-button sm-button-quiet"
           type="button"
-          disabled={songs.length === 0}
-          onClick={() =>
-            setSelected(new Set(songs.filter((s) => !s.importId).map((s) => s.clipId)))
-          }
+          disabled={!shown.some((s) => songState(s) === 'new')}
+          title="Selects the new songs shown. Songs that need review are left for you to check one by one."
+          onClick={() => setSelected((current) => selectNew(songs, current, filter))}
         >
-          Select all not imported
+          Select all new
         </button>
         {selected.size > 0 && (
           <button className="sm-button sm-button-quiet" type="button" onClick={() => setSelected(new Set())}>
@@ -359,7 +387,33 @@ function LibraryBrowser({
           <RefreshCw size={14} />
           Refresh
         </button>
+        <div className="ml-auto w-64">
+          <SelectField
+            label="Show"
+            value={filter}
+            onChange={(v) => setFilter(v as LibraryFilter)}
+            options={FILTERS.map((f) => ({value: f.id, label: `${f.label} (${counts[f.id]})`}))}
+          />
+        </div>
       </div>
+      {(hidden > 0 || review > 0 || cursor) && songs.length > 0 && (
+        <div className="space-y-1 text-xs text-fg-muted">
+          {hidden > 0 && (
+            <p>
+              {hidden} selected {hidden === 1 ? 'song is' : 'songs are'} hidden by this filter and will not be
+              imported. They stay selected; show them again to include them.
+            </p>
+          )}
+          {review > 0 && (
+            <p className="text-warn">
+              {review} of the songs to import {review === 1 ? 'needs' : 'need'} review — a track here may already be{' '}
+              {review === 1 ? 'it' : 'them'}.
+            </p>
+          )}
+          {cursor && <p>Counts are of the {songs.length} songs loaded so far; load more to count the rest.</p>}
+        </div>
+      )}
+      {resolveError && <p className="text-sm text-danger">{resolveError}</p>}
 
       {error && <p className="text-sm text-danger">{error}</p>}
       {songs.length === 0 && !loading && !error ? (
@@ -371,41 +425,27 @@ function LibraryBrowser({
               : 'Your Suno library has no songs yet. Make some on suno.com, or plan an album here and make it with “Create via Suno MCP”.'}
         </p>
       ) : (
-        <ul className="divide-y divide-edge rounded-md border border-edge">
-          {songs.map((song) => (
-            <li key={song.clipId} className="flex items-start gap-3 px-3 py-2">
-              <input
-                type="checkbox"
-                className="mt-3"
-                aria-label={'Select ' + song.title}
-                checked={selected.has(song.clipId)}
-                onChange={() => toggle(song.clipId)}
+        shown.length === 0 ? (
+          !loading && <p className="text-sm text-fg-muted">
+            {filter === 'not_imported'
+              ? 'Every song loaded is in your library already.'
+              : filter === 'review'
+                ? 'No song loaded needs review.'
+                : 'No song loaded is in your library yet.'}
+          </p>
+        ) : (
+          <ul className="divide-y divide-edge rounded-md border border-edge">
+            {shown.map((song) => (
+              <LibrarySong
+                key={song.clipId}
+                song={song}
+                selected={selected.has(song.clipId)}
+                onToggle={() => toggle(song.clipId)}
+                onResolve={(track, decision) => void resolve(song, track, decision)}
               />
-              <Cover url={song.coverUrl} name={song.title} size={40} />
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2 text-sm">
-                  <span className="truncate font-medium">{song.title || 'Untitled'}</span>
-                  {song.importId && <StatusPill tone="ok">Imported</StatusPill>}
-                </div>
-                <p className="truncate text-xs text-fg-muted" title={song.style}>
-                  {song.style || 'No style prompt'}
-                </p>
-              </div>
-              <div className="shrink-0 text-right text-xs text-fg-muted">
-                <div>{duration(song.seconds)}</div>
-                <div>{when(song.createdAt)}</div>
-              </div>
-              <button
-                className="sm-button sm-button-quiet shrink-0"
-                type="button"
-                title="Open on suno.com"
-                onClick={() => void OpenURL(song.songUrl || 'https://suno.com/song/' + song.clipId)}
-              >
-                <ExternalLink size={14} />
-              </button>
-            </li>
-          ))}
-        </ul>
+            ))}
+          </ul>
+        )
       )}
       <div className="flex items-center gap-2">
         {loading && <Loader2 size={15} className="animate-spin text-fg-muted" />}
@@ -436,6 +476,117 @@ function LibraryBrowser({
         />
       )}
     </div>
+  )
+}
+
+const SONG_STATE: Record<string, {label: string; tone: 'ok' | 'warn' | 'muted'}> = {
+  in_library: {label: 'In library', tone: 'ok'},
+  review: {label: 'Needs review', tone: 'warn'},
+  new: {label: 'Not imported', tone: 'muted'},
+}
+
+/**
+ * One song in the Suno browser, with where it stands: in the library (no
+ * import offered — it would be a second copy), new, or needing the producer
+ * to say whether a track here is it.
+ */
+function LibrarySong({
+  song,
+  selected,
+  onToggle,
+  onResolve,
+}: {
+  song: app.SunoSong
+  selected: boolean
+  onToggle: () => void
+  onResolve: (track: app.SunoMatchTrack, decision: 'link' | 'reject' | 'clear') => void
+}) {
+  const state = songState(song)
+  const lib = song.library
+  const pill = SONG_STATE[state]
+  const here = state === 'in_library'
+  // Only a match the app guessed, or one the producer made, can be taken
+  // back; an id the app recorded is not a guess.
+  const guessed = here && (lib?.by === 'title_style' || lib?.by === 'title_take')
+  const linked = here && lib?.by === 'linked'
+  return (
+    <li className="flex items-start gap-3 px-3 py-2">
+      <input
+        type="checkbox"
+        className="mt-3"
+        aria-label={'Select ' + song.title}
+        title={here ? 'Already in your library — nothing to import' : undefined}
+        disabled={here}
+        checked={selected && !here}
+        onChange={onToggle}
+      />
+      <Cover url={song.coverUrl} name={song.title} size={40} />
+      <div className="min-w-0 flex-1 space-y-0.5">
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="truncate font-medium">{song.title || 'Untitled'}</span>
+          <StatusPill tone={pill.tone}>{pill.label}</StatusPill>
+          {here && lib && !lib.hasAudio && <StatusPill tone="muted">Audio not downloaded</StatusPill>}
+        </div>
+        <p className="truncate text-xs text-fg-muted" title={song.style}>
+          {song.style || 'No style prompt'}
+        </p>
+        {lib?.note && <p className={'text-xs ' + (state === 'review' ? 'text-warn' : 'text-fg-muted')}>{lib.note}</p>}
+        {(guessed || linked) && lib.tracks.length > 0 && (
+          <div className="flex flex-wrap gap-2 pt-1">
+            {lib.tracks.map((t) => (
+              <button
+                key={t.trackId}
+                type="button"
+                className="sm-button sm-button-quiet"
+                onClick={() => onResolve(t, linked ? 'clear' : 'reject')}
+              >
+                {linked ? `Undo match to ${t.trackName}` : `Not ${t.trackName}`}
+              </button>
+            ))}
+          </div>
+        )}
+        {state === 'review' && lib.candidates.length > 0 && (
+          <ul className="space-y-1 pt-1">
+            {lib.candidates.map((t) => (
+              <li key={t.trackId} className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="min-w-0 truncate" title={trackLabel(t)}>
+                  {trackLabel(t)}
+                  {t.why.length > 0 ? ` · same ${t.why.join(', ')}` : ''}
+                </span>
+                <button
+                  type="button"
+                  className="sm-button sm-button-quiet"
+                  aria-label={`${song.title} is ${trackLabel(t)}`}
+                  onClick={() => onResolve(t, 'link')}
+                >
+                  It&apos;s this track
+                </button>
+                <button
+                  type="button"
+                  className="sm-button sm-button-quiet"
+                  aria-label={`${song.title} is not ${trackLabel(t)}`}
+                  onClick={() => onResolve(t, 'reject')}
+                >
+                  Not this one
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <div className="shrink-0 text-right text-xs text-fg-muted">
+        <div>{duration(song.seconds)}</div>
+        <div>{when(song.createdAt)}</div>
+      </div>
+      <button
+        className="sm-button sm-button-quiet shrink-0"
+        type="button"
+        title="Open on suno.com"
+        onClick={() => void OpenURL(song.songUrl || 'https://suno.com/song/' + song.clipId)}
+      >
+        <ExternalLink size={14} />
+      </button>
+    </li>
   )
 }
 

@@ -14,6 +14,7 @@ const bindings = vi.hoisted(() => ({
   OrganizeSunoImports: vi.fn(),
   LibraryTree: vi.fn(),
   OpenURL: vi.fn(),
+  ResolveSunoSongMatch: vi.fn(),
 }))
 vi.mock('../../wailsjs/go/app/App', () => bindings)
 vi.mock('../../wailsjs/runtime/runtime', () => ({EventsOn: () => () => {}}))
@@ -144,6 +145,112 @@ describe('Suno imports page', () => {
     bindings.BrowseSunoLibrary.mockResolvedValue({songs: [], nextCursor: '', tool: 'library-list'})
     page()
     expect(await screen.findByText(/Your Suno library has no songs yet/)).toBeTruthy()
+  })
+})
+
+const onTrack = (id: string, name: string, why: string[] = []) => ({
+  trackId: id,
+  trackName: name,
+  albumId: 'al1',
+  albumName: 'Season 3',
+  artistId: 'ar1',
+  artistName: 'Cassette Motel',
+  hasTake: false,
+  why,
+})
+
+const matched = (clipId: string, title: string, library: Record<string, unknown>, importId = '') =>
+  app.SunoSong.createFrom({
+    clipId,
+    title,
+    style: 'style ' + title,
+    seconds: 60,
+    createdAt: '',
+    songUrl: '',
+    coverUrl: '',
+    importId,
+    library: {by: '', note: '', tracks: [], candidates: [], hasAudio: false, imported: false, ...library},
+  })
+
+describe('Suno library: what is here already', () => {
+  beforeEach(() => {
+    bindings.BrowseSunoLibrary.mockResolvedValue({
+      songs: [
+        matched('c-take', 'Made Here', {state: 'in_library', by: 'take', hasAudio: true, note: 'Saved as a take on Made Here — Season 3.', tracks: [onTrack('t1', 'Made Here')]}),
+        matched('c-imp', 'Imported Before', {state: 'in_library', by: 'import', imported: true, note: 'Imported, not on an album yet. Its audio is not downloaded here.'}, 'imp1'),
+        matched('c-new1', 'Fresh One', {state: 'new'}),
+        matched('c-new2', 'Fresh Two', {state: 'new'}),
+        matched('c-rev', 'Static', {state: 'review', note: 'A track has this title, but neither its style prompt nor a take’s length matches this song.', candidates: [onTrack('t2', 'Static', ['title'])]}),
+      ],
+      nextCursor: '',
+      tool: 'library-list',
+    })
+    bindings.ResolveSunoSongMatch.mockResolvedValue(undefined)
+  })
+
+  it('starts on the songs not imported yet, with counts for every filter', async () => {
+    page()
+    expect(await screen.findByLabelText('Select Fresh One')).toBeTruthy()
+    expect(screen.getByRole('option', {name: 'Not imported yet (3)'})).toBeTruthy()
+    expect(screen.getByRole('option', {name: 'Needs review (1)'})).toBeTruthy()
+    expect(screen.getByRole('option', {name: 'Already in library (2)'})).toBeTruthy()
+    expect(screen.getByRole('option', {name: 'All (5)'})).toBeTruthy()
+    expect(screen.queryByLabelText('Select Made Here')).toBeNull()
+    expect(screen.getByText('Needs review')).toBeTruthy()
+
+    // Under All, a song already here says so and cannot be chosen.
+    fireEvent.change(screen.getByLabelText('Show'), {target: {value: 'all'}})
+    const saved = screen.getByLabelText('Select Made Here')
+    expect(saved).toHaveProperty('disabled', true)
+    expect(screen.getByLabelText('Select Imported Before')).toHaveProperty('disabled', true)
+    expect(screen.getAllByText('In library')).toHaveLength(2)
+    expect(screen.getByText('Saved as a take on Made Here — Season 3.')).toBeTruthy()
+    expect(screen.getByText('Audio not downloaded')).toBeTruthy()
+    fireEvent.click(saved)
+    expect(screen.getByRole('button', {name: 'Import'})).toHaveProperty('disabled', true)
+  })
+
+  it('keeps selections across filters, imports only what is shown, and never what is here', async () => {
+    page()
+    fireEvent.click(await screen.findByLabelText('Select Fresh One'))
+    fireEvent.click(screen.getByLabelText('Select Static'))
+    expect(screen.getByText(/1 of the songs to import needs review/)).toBeTruthy()
+
+    fireEvent.change(screen.getByLabelText('Show'), {target: {value: 'in_library'}})
+    expect(screen.getByRole('button', {name: 'Import'})).toHaveProperty('disabled', true)
+    expect(screen.getByText(/2 selected songs are hidden by this filter/)).toBeTruthy()
+
+    fireEvent.change(screen.getByLabelText('Show'), {target: {value: 'review'}})
+    expect(screen.getByRole('button', {name: 'Import 1 song'})).toBeTruthy()
+    expect(screen.getByText(/1 selected song is hidden/)).toBeTruthy()
+
+    fireEvent.change(screen.getByLabelText('Show'), {target: {value: 'not_imported'}})
+    expect(screen.getByLabelText('Select Fresh One')).toHaveProperty('checked', true)
+    expect(screen.getByLabelText('Select Static')).toHaveProperty('checked', true)
+    fireEvent.click(screen.getByRole('button', {name: 'Select all new'}))
+    fireEvent.click(screen.getByRole('button', {name: 'Import 3 songs'}))
+    bindings.ImportSunoSongs.mockResolvedValue(app.SunoImportReport.createFrom({items: []}))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', {name: 'Import'}))
+    await waitFor(() => expect(bindings.ImportSunoSongs).toHaveBeenCalled())
+    expect(bindings.ImportSunoSongs.mock.calls[0][0]).toEqual(['c-new1', 'c-new2', 'c-rev'])
+  })
+
+  it('settles a review by naming the track, which takes it out of the import', async () => {
+    page()
+    fireEvent.click(await screen.findByLabelText('Select Static'))
+    expect(screen.getByRole('button', {name: 'Import 1 song'})).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', {name: 'Static is Cassette Motel — Season 3 — Static'}))
+    await waitFor(() => expect(bindings.ResolveSunoSongMatch).toHaveBeenCalledWith('c-rev', 't2', 'link'))
+    // It is in the library now, so the filter of what is left drops it.
+    await waitFor(() => expect(screen.queryByLabelText('Select Static')).toBeNull())
+    expect(screen.getByRole('option', {name: 'Already in library (3)'})).toBeTruthy()
+    expect(screen.getByRole('button', {name: 'Import'})).toHaveProperty('disabled', true)
+
+    // Undone from the library view, it is back to review.
+    fireEvent.change(screen.getByLabelText('Show'), {target: {value: 'in_library'}})
+    fireEvent.click(screen.getByRole('button', {name: 'Undo match to Static'}))
+    await waitFor(() => expect(bindings.ResolveSunoSongMatch).toHaveBeenLastCalledWith('c-rev', 't2', 'clear'))
+    expect(await screen.findByRole('option', {name: 'Needs review (1)'})).toBeTruthy()
   })
 })
 

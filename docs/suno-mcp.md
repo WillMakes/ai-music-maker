@@ -81,6 +81,38 @@ definitions are kept verbatim in
   does not use it to save files: that would step around the download credit
   Suno charges for the file.
 
+### Which listed songs are here already
+
+Every song the browser lists carries `library` (`internal/app/sunomatch.go`):
+`in_library`, `review` or `new`. It is worked out by reading the database
+only. Nothing is written and Suno is not asked again:
+
+1. **By clip id**, from anywhere this app keeps one. A take filed from the
+   clip (`track_files.suno_clip`, written by the album run's download and the
+   extension's recording), an import (`suno_imports`), a clip "Create via
+   Suno MCP" made for a track (`suno_track_clips` source `run`, recorded as
+   audio-create answers so that a run without downloads still counts), or the
+   producer's own match (`linked`). Any of these means the song is
+   `in_library`.
+2. **Older records without ids.** The title must equal a track's name
+   (`normalizeTitle`), and either the exact style prompt as the run sends it
+   (case and spacing folded) or a take without a clip within 1.5 s of the
+   song's length must agree too. One such track means `in_library`
+   (`title_style` / `title_take`). Two means `review`.
+3. **Review.** A song is left for review when a title matches but nothing
+   else agrees, or when the style prompt is exactly one track's under another
+   title. A prompt that several tracks share decides nothing, so that song
+   stays `new`.
+
+`ResolveSunoSongMatch(clip, track, link|reject|clear)` stores the producer's
+answer in `suno_track_clips`. A rejection takes that track out of title
+matching for that song. It never overrides a run's own record. The page lists
+songs under *Not imported yet* (new and review), *Needs review*, *Already in
+library* and *All*, each with a count of the songs loaded. A song in the
+library cannot be selected, and Import takes only the selected songs the
+current filter shows. Importing a song a run made puts the import on that
+track, so organizing it later cannot make a second copy.
+
 ### Organizing what was imported
 
 Suno has workspaces and playlists but **no albums**, so nothing in an
