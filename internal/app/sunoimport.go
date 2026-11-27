@@ -73,6 +73,7 @@ const (
 	sunoAudioAdded  = "audio_added" // imported before, and now has its audio
 	sunoUnavailable = "unavailable" // Suno has no finished song under this id
 	sunoImportFail  = "failed"      // Suno or this app could not do it
+	sunoStopped     = "stopped"     // the import was stopped before this song
 )
 
 // Where an import's audio stands.
@@ -182,6 +183,8 @@ type SunoImportReport struct {
 	AudioAdded  int `json:"audioAdded"`
 	Unavailable int `json:"unavailable"`
 	Failed      int `json:"failed"`
+	// Stopped is songs the producer's Stop reached before they were read.
+	Stopped int `json:"stopped"`
 	// CreditsSpent is download credits this import spent, by this app's count.
 	CreditsSpent int `json:"creditsSpent"`
 	// Before and After are the account either side, when audio was asked for.
@@ -554,7 +557,24 @@ func (a *App) sunoCollections(ctx context.Context, client toolCaller) (SunoColle
 var (
 	sunoImportMu   sync.Mutex
 	sunoImportBusy = map[string]bool{}
+	// sunoImportStops are the cancels of the imports running now, so the
+	// window's Stop reaches every one of them. Songs already in stay in; the
+	// rest are reported as stopped, never as failed.
+	sunoImportStops = map[int]context.CancelFunc{}
+	sunoImportSeq   int
 )
+
+// CancelSunoImport stops every import running in this process. A song being
+// read when it lands finishes or fails on its own; one not yet started is
+// reported as stopped. It answers how many imports it stopped.
+func (a *App) CancelSunoImport() int {
+	sunoImportMu.Lock()
+	defer sunoImportMu.Unlock()
+	for _, stop := range sunoImportStops {
+		stop()
+	}
+	return len(sunoImportStops)
+}
 
 // ImportSunoSongs imports songs from the producer's Suno library by clip id.
 // Every song is reported on its own; one that fails does not stop the rest.
@@ -571,6 +591,16 @@ func (a *App) ImportSunoSongs(clipIDs []string, opts SunoImportOptions) (SunoImp
 	// shows each song as it lands.
 	ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
 	defer cancel()
+	sunoImportMu.Lock()
+	sunoImportSeq++
+	seq := sunoImportSeq
+	sunoImportStops[seq] = cancel
+	sunoImportMu.Unlock()
+	defer func() {
+		sunoImportMu.Lock()
+		delete(sunoImportStops, seq)
+		sunoImportMu.Unlock()
+	}()
 	return a.importSuno(ctx, client, clipIDs, opts)
 }
 
@@ -625,7 +655,20 @@ func (a *App) importSuno(ctx context.Context, client toolCaller, clipIDs []strin
 			defer wg.Done()
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			item := a.importOneSuno(ctx, client, id, opts, budget)
+			var item SunoImportItem
+			if ctx.Err() != nil {
+				// Stopped before this song was reached: nothing was read or
+				// written for it, so it is neither a failure nor imported.
+				item = SunoImportItem{ClipID: id, Outcome: sunoStopped,
+					Message: "Stopped before this song was imported. Import it again to bring it in."}
+			} else {
+				item = a.importOneSuno(ctx, client, id, opts, budget)
+				// A read cut off by the Stop is the Stop, not Suno failing.
+				if item.Outcome == sunoImportFail && item.ImportID == "" && errors.Is(ctx.Err(), context.Canceled) {
+					item.Outcome = sunoStopped
+					item.Message = "Stopped while this song was being read. Import it again to bring it in."
+				}
+			}
 			report.Items[i] = item
 			a.emit(sunoImportEvent, item)
 		}(i, id)
@@ -642,6 +685,8 @@ func (a *App) importSuno(ctx context.Context, client toolCaller, clipIDs []strin
 			report.AudioAdded++
 		case sunoUnavailable:
 			report.Unavailable++
+		case sunoStopped:
+			report.Stopped++
 		default:
 			report.Failed++
 		}
@@ -1076,28 +1121,81 @@ func (a *App) AssignSunoImport(importID, albumID string) (SunoImport, error) {
 	if err != nil {
 		return SunoImport{}, err
 	}
-	if _, err := a.store.album(albumID); err != nil {
+	if _, _, err := a.assignSunoImport(imp, albumID, SunoTrackEdits{}); err != nil {
 		return SunoImport{}, err
+	}
+	a.store.changed(scopeSunoImports)
+	a.store.changed(scopeTracks)
+	return a.GetSunoImport(importID)
+}
+
+// SunoTrackEdits are the producer's corrections to the track an import
+// becomes. They are the track's, never the import's: the import keeps Suno's
+// words whatever is written here. A nil field takes Suno's own.
+type SunoTrackEdits struct {
+	Title  *string `json:"title,omitempty"`
+	Prompt *string `json:"prompt,omitempty"`
+	Lyrics *string `json:"lyrics,omitempty"`
+}
+
+// edited says whether any field differs from what Suno had, so the track's
+// note can say which words are not Suno's.
+func (e SunoTrackEdits) edited(imp SunoImport) []string {
+	out := []string{}
+	if e.Title != nil && strings.TrimSpace(*e.Title) != strings.TrimSpace(imp.Title) {
+		out = append(out, "title")
+	}
+	if e.Prompt != nil && *e.Prompt != imp.Style {
+		out = append(out, "style prompt")
+	}
+	if e.Lyrics != nil && *e.Lyrics != imp.Lyrics {
+		out = append(out, "lyrics")
+	}
+	return out
+}
+
+// assignSunoImport makes the track for one import on one album, with the
+// producer's edits, and answers it — or, when the import is on that album
+// already, the track it has there and true. It reports no change scopes; the
+// callers do, once for however many they assign.
+func (a *App) assignSunoImport(imp SunoImport, albumID string, edits SunoTrackEdits) (Track, bool, error) {
+	if _, err := a.store.album(albumID); err != nil {
+		return Track{}, false, err
 	}
 	for _, t := range imp.Tracks {
 		if t.AlbumID == albumID {
-			return a.GetSunoImport(importID)
+			track, err := a.store.track(t.TrackID)
+			return track, true, err
 		}
 	}
 	name := strings.TrimSpace(imp.Title)
+	if edits.Title != nil && strings.TrimSpace(*edits.Title) != "" {
+		name = strings.TrimSpace(*edits.Title)
+	}
 	if name == "" {
 		name = "Untitled Suno song " + imp.ClipID[:8]
 	}
+	prompt, lyrics := imp.Style, imp.Lyrics
+	if edits.Prompt != nil {
+		prompt = *edits.Prompt
+	}
+	if edits.Lyrics != nil {
+		lyrics = *edits.Lyrics
+	}
+	notes := sunoImportNote(imp)
+	if changed := edits.edited(imp); len(changed) > 0 {
+		notes += "\nCorrected on import: " + strings.Join(changed, ", ") + ". Suno's originals are kept under Suno imports."
+	}
 	seconds := int(math.Round(imp.Seconds))
 	track, err := a.SaveTrack(Track{
-		AlbumID: albumID, Name: name, Prompt: imp.Style, Lyrics: imp.Lyrics,
-		TargetSeconds: seconds, Notes: sunoImportNote(imp),
+		AlbumID: albumID, Name: name, Prompt: prompt, Lyrics: lyrics,
+		TargetSeconds: seconds, Notes: notes,
 	})
 	if err != nil {
-		return SunoImport{}, err
+		return Track{}, false, err
 	}
 	if err := a.store.addSunoImportTrack(imp.ID, track.ID); err != nil {
-		return SunoImport{}, err
+		return Track{}, false, err
 	}
 	if imp.AudioState == sunoAudioFiled && imp.AudioPath != "" {
 		if _, statErr := os.Stat(imp.AudioPath); statErr == nil {
@@ -1105,13 +1203,11 @@ func (a *App) AssignSunoImport(importID, albumID string) (SunoImport, error) {
 			_, err = a.importTrackFile(track.ID, imp.AudioPath, importTakeLabel(imp.ClipID), imp.ClipID)
 			sunoCaptureMu.Unlock()
 			if err != nil {
-				return SunoImport{}, fmt.Errorf("the track was made, but its audio could not be filed: %w", err)
+				return track, false, fmt.Errorf("the track was made, but its audio could not be filed: %w", err)
 			}
 		}
 	}
-	a.store.changed(scopeSunoImports)
-	a.store.changed(scopeTracks)
-	return a.GetSunoImport(importID)
+	return track, false, nil
 }
 
 // sunoImportNote is the provenance a track made from an import carries.

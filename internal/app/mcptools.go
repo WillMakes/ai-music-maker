@@ -72,6 +72,7 @@ var mcpNotOffered = map[string]string{
 	"CancelSunoAlbumRun":    "stops a run that lives in the window's process, which this server cannot reach",
 	"BrowseSunoLibrary":     "calls Suno with the window's sign-in, and a token refreshed from this process could rotate the window's out from under it; an assistant can list the library through Suno's own server under its own sign-in",
 	"ListSunoCollections":   "calls Suno with the window's sign-in, for BrowseSunoLibrary's reason",
+	"CancelSunoImport":      "stops an import that lives in the window's process, which this server cannot reach",
 	"ImportSunoSongs":       "calls Suno with the window's sign-in and, when approved in the import page, spends the producer's download credits — a cost the producer approves there; list_suno_imports and assign_suno_import work on what it imported",
 }
 
@@ -633,6 +634,42 @@ func libraryTools() []mcpTool {
 				AlbumID  string `json:"albumId"`
 			}) map[string]any {
 				return answer(app.AssignSunoImport(in.ImportID, in.AlbumID))
+			}),
+		},
+		{
+			name: "organize_suno_imports",
+			description: "Put many imported Suno songs on albums in one go, the way the window's review page does. " +
+				"destinations are the places songs go, each with a key: an existing album (albumId), a new album " +
+				"(albumName) under an existing artist (artistId) or a new one (artistName), or source:true for the " +
+				"\"Imported from Suno\" holding album. A new artist or album whose name is taken is the existing " +
+				"one, so a repeat makes no copies. assignments send each import to a destination key (empty leaves it " +
+				"unassigned) with optional edits (title, prompt, lyrics) for its track; the import keeps Suno's " +
+				"originals whatever the edits say. keepInSource also files every song under the holding album. " +
+				"Checks the whole plan before writing; then each song is reported on its own. Spends nothing.",
+			binding: "OrganizeSunoImports",
+			schema: object(map[string]any{
+				"destinations": array("where songs go", object(map[string]any{
+					"key":           text("this plan's name for it, which assignments refer to"),
+					"source":        boolean("the \"Imported from Suno\" holding album; the other fields are ignored"),
+					"artistId":      text("an existing artist"),
+					"artistName":    text("a new artist's name, when artistId is empty"),
+					"albumId":       text("an existing album"),
+					"albumName":     text("a new album's name, when albumId is empty"),
+					"coverImportId": text("an import whose Suno cover a new album takes"),
+				}, "key")),
+				"assignments": array("one per import", object(map[string]any{
+					"importId":    text("the import id"),
+					"destination": text("a destination key; empty leaves it unassigned"),
+					"edits": object(map[string]any{
+						"title":  text("the track's name, when not Suno's"),
+						"prompt": text("the track's style prompt, when not Suno's"),
+						"lyrics": text("the track's lyrics, when not Suno's"),
+					}),
+				}, "importId")),
+				"keepInSource": boolean("also keep every song under \"Imported from Suno\""),
+			}, "assignments"),
+			run: with(func(app *App, in SunoOrganizePlan) map[string]any {
+				return answer(app.OrganizeSunoImports(in))
 			}),
 		},
 		{
