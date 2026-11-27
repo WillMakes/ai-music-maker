@@ -128,6 +128,7 @@ type SetProfile struct {
 // plain statement of the numbers, not an interpretation of them.
 type Difference struct {
 	Aspect string   `json:"aspect"`
+	Unit   string   `json:"unit"`
 	Source string   `json:"source"`
 	Text   string   `json:"text"`
 	Album  float64  `json:"album"`
@@ -551,7 +552,7 @@ func compareAlbum(key, name, albumID string, album, base SetProfile) AlbumProfil
 			continue
 		}
 		ap.Differences = append(ap.Differences, Difference{
-			Aspect: n.Label, Source: n.Source, Album: n.Median, Base: b.Median, Cites: n.Cites,
+			Aspect: n.Label, Unit: n.Unit, Source: n.Source, Album: n.Median, Base: b.Median, Cites: n.Cites,
 			Text: fmt.Sprintf("%s: median %s here against %s across the artist (%s, from %d of %d songs)",
 				n.Label, formatValue(n.Median, n.Unit), formatValue(b.Median, b.Unit),
 				signed(n.Median-b.Median, n.Unit), n.N, n.Of),
@@ -673,9 +674,12 @@ func measuredObservations(p SetProfile) []Observation {
 		if n.Source == sourceSuno {
 			origin = "Suno's metadata"
 		}
-		text := fmt.Sprintf("%s: median %s, range %s–%s (%s, %d of %d songs)",
+		text := fmt.Sprintf("%s: median %s, range %s to %s (%s, %d of %d songs)",
 			n.Label, formatValue(n.Median, n.Unit), formatValue(n.Min, n.Unit), formatValue(n.Max, n.Unit),
 			origin, n.N, n.Of)
+		if n.Min == n.Max {
+			text = fmt.Sprintf("%s: %s (%s, %d of %d songs)", n.Label, formatValue(n.Median, n.Unit), origin, n.N, n.Of)
+		}
 		if n.Note != "" {
 			text += "; " + strings.Join(n.Excluded, ", ") + " " + n.Note
 		}

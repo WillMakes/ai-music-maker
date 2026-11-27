@@ -894,7 +894,7 @@ func albumStyleLines(ap AlbumProfile) string {
 	diffs := []string{}
 	for _, d := range ap.Differences {
 		diffs = append(diffs, fmt.Sprintf("%s %s (artist %s)", strings.ToLower(d.Aspect),
-			formatShort(d.Album, d.Aspect), formatShort(d.Base, d.Aspect)))
+			formatShort(d.Album, d), formatShort(d.Base, d)))
 	}
 	if len(diffs) > 0 {
 		lines = append(lines, "Differs from the base: "+strings.Join(diffs, ", "))
@@ -912,12 +912,17 @@ func albumStyleLines(ap AlbumProfile) string {
 	return strings.Join(lines, "\n")
 }
 
-func formatShort(v float64, aspect string) string {
-	switch aspect {
-	case "Mode", "Vocals":
-		return fmt.Sprintf("%.0f%%", v*100)
+// formatShort is one side of a difference for the style text: the share of
+// songs for mode and vocals, which are fractions, and the value in its unit
+// for the rest.
+func formatShort(v float64, d Difference) string {
+	switch d.Aspect {
+	case "Mode":
+		return fmt.Sprintf("%.0f%% major", v*100)
+	case "Vocals":
+		return fmt.Sprintf("%.0f%% instrumental", v*100)
 	}
-	return formatValue(v, "")
+	return formatValue(roundTo(v, 2), d.Unit)
 }
 
 // ---------------------------------------------------------------------------

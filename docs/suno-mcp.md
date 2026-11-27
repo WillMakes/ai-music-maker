@@ -99,6 +99,50 @@ rather than duplicated, and a song already on an album is skipped. None of
 this calls Suno or costs anything. `CancelSunoImport` stops a running import;
 songs it had not reached are reported as `stopped`.
 
+### Sound profiles from what was imported
+
+The Imported tab's *Build sound profile* (and the *Sound profiles* tab)
+derives an artist's base technical style and each album's own style from
+chosen imports — `internal/app/soundprofile.go` and `soundprofileagg.go`,
+MCP `measure_suno_import`, `build_sound_profile`, `apply_sound_profile` and
+friends. Three kinds of evidence are kept apart to the screen:
+
+- **measured** — each import's own audio file (its `audio_path`, else the
+  take filed from its clip on a track made from it), decoded by
+  `internal/audioanalysis` (the inspiration ranges' analyser): tempo with
+  confidence and the other octave, key and mode with confidence, EBU R128
+  loudness, crest, centroid, rolloff, band balance, stereo width. Cached in
+  `suno_import_measurements` by file path and size; `suno_imports` is never
+  written. Tempo below 0.3 confidence and keys below 0.1 are shown on the song
+  but left out of aggregates. No file, a moved file, no ffmpeg or a failed
+  decode is an answer with a reason, never a number.
+- **prompt** — phrases of the preserved style prompt and excluded styles,
+  normalised and counted per song, and the lyrics' presence, length and
+  section tags. Length is Suno's metadata.
+- **interpretation** — the default AI provider's style text and rationale,
+  every line citing songs as `S1`, `S2`…; unknown keys are dropped. Without a
+  model, or when it fails or answers badly, the text is written from the first
+  two kinds and the profile says why.
+
+The artist base is what the selection shares: a phrase used by more than half
+the songs and, when there are albums, songs in at least two of them. An
+album's style is only what differs from the base past a per-measure threshold
+(6 BPM and 6%, 1.5 LU, 15% centroid, 0.08 width, 5 points of a band, a third
+of the songs' mode or vocals) and the phrases it uses that the base does not.
+A profile is a draft (`sound_profiles`, whole JSON per version): edits go to
+its draft beside the generated text; *Rerun or refine* makes a new version
+under the same root with an optional direction; *Apply* is the only write,
+to the artist's base style and albums' technical styles (making a named
+artist or album when needed), and records the styles it replaced. It refuses,
+before writing, an album that belongs to another artist. Nothing here calls
+Suno.
+
+Not used yet: Suno's free `audio-analysis` tool (tempo, key, meter, sections
+and tagger terms for a clip without downloading it) would give songs imported
+without audio some measurements. Its answer has not been read live, and
+every other tool's live shape differed from these docs, so it waits for a
+live read.
+
 ## Tools (32)
 
 Names below carry Claude Code's `mcp__suno__` prefix; on the wire the name is

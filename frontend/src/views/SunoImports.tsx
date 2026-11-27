@@ -1,5 +1,5 @@
 import {useCallback, useEffect, useMemo, useState} from 'react'
-import {CheckCircle2, CircleAlert, Download, ExternalLink, FolderInput, Loader2, Plus, RefreshCw} from 'lucide-react'
+import {AudioLines, CheckCircle2, CircleAlert, Download, ExternalLink, FolderInput, Loader2, Plus, RefreshCw} from 'lucide-react'
 import {
   AssignSunoImport,
   BrowseSunoLibrary,
@@ -25,6 +25,7 @@ import {useDataChanged} from '../lib/dataChanged'
 import {toMessage} from '../lib/errors'
 import {duration, when} from '../lib/format'
 import {Cover} from './ArtistDetails'
+import {SoundProfileList, SoundProfileReview, SoundProfileSetup} from './SoundProfiles'
 import {SunoOrganizer} from './SunoOrganizer'
 
 /**
@@ -45,11 +46,17 @@ export function SunoImports({
   onOpenAlbum: (albumId: string, artistId: string) => void
   onOpenArtist: (artistId: string) => void
 }) {
-  const [tab, setTab] = useState<'library' | 'imported'>(initialTab === 'imported' ? 'imported' : 'library')
+  type Tab = 'library' | 'imported' | 'profiles'
+  const [tab, setTab] = useState<Tab>(
+    initialTab === 'imported' || initialTab === 'profiles' ? initialTab : 'library',
+  )
   const [connected, setConnected] = useState<boolean | null>(null)
   // The songs being reviewed for assignment, and the Suno collection they
   // came from when that is known (it names the new album).
   const [organizing, setOrganizing] = useState<{ids: string[]; from?: string} | null>(null)
+  // The songs a sound profile is being set up from, and the profile open.
+  const [profiling, setProfiling] = useState<string[] | null>(null)
+  const [profileId, setProfileId] = useState('')
 
   const reloadServer = useCallback(() => {
     GetMCPServer('suno')
@@ -65,7 +72,29 @@ export function SunoImports({
         title="Suno imports"
         subtitle="Bring songs you already made in Suno into AIMusicMaker, with their exact style prompt, lyrics and where they came from."
       />
-      {organizing ? (
+      {profiling ? (
+        <ProfileSetupLoader
+          ids={profiling}
+          onCancel={() => setProfiling(null)}
+          onBuilt={(id) => {
+            setProfiling(null)
+            setProfileId(id)
+            setTab('profiles')
+          }}
+        />
+      ) : profileId ? (
+        <SoundProfileReview
+          // Keyed so switching versions starts that version's draft afresh.
+          key={profileId}
+          profileId={profileId}
+          onOpen={setProfileId}
+          onClose={() => {
+            setProfileId('')
+            setTab('profiles')
+          }}
+          onOpenArtist={onOpenArtist}
+        />
+      ) : organizing ? (
         <OrganizerLoader
           ids={organizing.ids}
           from={organizing.from}
@@ -82,6 +111,7 @@ export function SunoImports({
             tabs={[
               {id: 'library', label: 'Your Suno library'},
               {id: 'imported', label: 'Imported'},
+              {id: 'profiles', label: 'Sound profiles'},
             ]}
             current={tab}
             onSelect={setTab}
@@ -99,17 +129,45 @@ export function SunoImports({
                 onOrganize={(ids, from) => setOrganizing({ids, from})}
               />
             )
-          ) : (
+          ) : tab === 'imported' ? (
             <ImportedList
               onOpenAlbum={onOpenAlbum}
               onOrganize={(ids) => setOrganizing({ids})}
+              onProfile={setProfiling}
               onBrowse={() => setTab('library')}
             />
+          ) : (
+            <SoundProfileList onOpen={setProfileId} />
           )}
         </>
       )}
     </div>
   )
+}
+
+/** Reads the chosen imports fresh for a sound profile's setup. */
+function ProfileSetupLoader({
+  ids,
+  onCancel,
+  onBuilt,
+}: {
+  ids: string[]
+  onCancel: () => void
+  onBuilt: (profileId: string) => void
+}) {
+  const [imports, setImports] = useState<app.SunoImport[] | null>(null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    ListSunoImports()
+      .then((rows) => {
+        const want = new Set(ids)
+        setImports((rows ?? []).filter((imp) => want.has(imp.id)))
+      })
+      .catch((err) => setError(toMessage(err)))
+  }, [])
+  if (error) return <p className="text-sm text-danger">{error}</p>
+  if (!imports) return <Loader2 size={15} className="animate-spin text-fg-muted" />
+  return <SoundProfileSetup imports={imports} onBuilt={onBuilt} onCancel={onCancel} />
 }
 
 /** Reads the chosen imports fresh, so the review starts from what is stored. */
@@ -625,10 +683,12 @@ const AUDIO: Record<string, {label: string; tone: 'ok' | 'warn' | 'danger' | 'mu
 function ImportedList({
   onOpenAlbum,
   onOrganize,
+  onProfile,
   onBrowse,
 }: {
   onOpenAlbum: (albumId: string, artistId: string) => void
   onOrganize: (importIds: string[]) => void
+  onProfile: (importIds: string[]) => void
   onBrowse: () => void
 }) {
   const [imports, setImports] = useState<app.SunoImport[] | null>(null)
@@ -686,6 +746,16 @@ function ImportedList({
           {chosen.length === 0
             ? 'Review and assign'
             : `Review and assign ${chosen.length} ${chosen.length === 1 ? 'song' : 'songs'}`}
+        </button>
+        <button
+          className="sm-button sm-button-quiet"
+          type="button"
+          disabled={chosen.length === 0}
+          title="Derive the artist's base sound and each album's style from the chosen songs"
+          onClick={() => onProfile(chosen)}
+        >
+          <AudioLines size={15} />
+          {chosen.length === 0 ? 'Build sound profile' : `Build sound profile from ${chosen.length}`}
         </button>
         <button
           className="sm-button sm-button-quiet"
