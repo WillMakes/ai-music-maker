@@ -322,6 +322,37 @@ CREATE TABLE IF NOT EXISTS suno_import_tracks (
 	PRIMARY KEY (import_id, track_id)
 );
 CREATE INDEX IF NOT EXISTS idx_suno_import_tracks_track ON suno_import_tracks(track_id);
+-- What an import's audio measured (see soundprofile.go), one row per import.
+-- Its own table so measuring never writes to suno_imports, which is Suno's
+-- record and stays exactly as it came. Only a successful measurement is kept;
+-- audio_path and audio_bytes say which file it was, so a new file is measured
+-- again rather than answered from the old one.
+CREATE TABLE IF NOT EXISTS suno_import_measurements (
+	import_id    TEXT PRIMARY KEY,
+	state        TEXT NOT NULL DEFAULT '',
+	note         TEXT NOT NULL DEFAULT '',
+	audio_path   TEXT NOT NULL DEFAULT '',
+	audio_bytes  INTEGER NOT NULL DEFAULT 0,
+	measurements TEXT NOT NULL DEFAULT '',
+	at           TEXT NOT NULL DEFAULT ''
+);
+-- Sound profiles derived from imported songs (see soundprofile.go): one row
+-- per version, the whole profile as JSON in body — evidence, generated text
+-- and the producer's draft together, since it is only ever read whole. A
+-- rerun is a new row under the same root_id; nothing overwrites a version
+-- but the producer's own edits to its draft.
+CREATE TABLE IF NOT EXISTS sound_profiles (
+	id         TEXT PRIMARY KEY,
+	root_id    TEXT NOT NULL DEFAULT '',
+	parent_id  TEXT NOT NULL DEFAULT '',
+	version    INTEGER NOT NULL DEFAULT 1,
+	name       TEXT NOT NULL DEFAULT '',
+	status     TEXT NOT NULL DEFAULT 'draft',
+	body       TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL DEFAULT '',
+	updated_at TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_sound_profiles_root ON sound_profiles(root_id, version);
 -- Playlists (#107): a name, and tracks from any album in an order of the
 -- producer's choosing (see playlists.go). The tracks are referenced, never
 -- copied — a playlist is a way of listening to the library, and a rename or a

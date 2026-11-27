@@ -673,6 +673,131 @@ func libraryTools() []mcpTool {
 			}),
 		},
 		{
+			name: "measure_suno_import",
+			description: "Measure an imported Suno song's own audio with ffmpeg: tempo (with confidence and the other " +
+				"octave), key and mode (with confidence), EBU R128 loudness, crest, spectral centroid, band balance, " +
+				"stereo width and length. Answers why nothing was measured when the import has no audio here or " +
+				"ffmpeg is missing — never an invented figure. Reuses an earlier measurement of the same file unless " +
+				"force. Stored apart from the import, which is never changed. Spends nothing.",
+			binding: "MeasureSunoImport",
+			schema: object(map[string]any{
+				"importId": text("the import id"),
+				"force":    boolean("measure again even when this file was measured before"),
+			}, "importId"),
+			run: with(func(app *App, in struct {
+				ImportID string `json:"importId"`
+				Force    bool   `json:"force"`
+			}) map[string]any {
+				return answer(app.MeasureSunoImport(in.ImportID, in.Force))
+			}),
+		},
+		{
+			name:        "get_suno_import_measurements",
+			description: "The stored audio measurements of these imports, without measuring anything.",
+			binding:     "GetSunoImportMeasurements",
+			schema:      object(map[string]any{"importIds": array("import ids", text("an import id"))}, "importIds"),
+			run: with(func(app *App, in struct {
+				ImportIDs []string `json:"importIds"`
+			}) map[string]any {
+				return answer(app.GetSunoImportMeasurements(in.ImportIDs))
+			}),
+		},
+		{
+			name: "build_sound_profile",
+			description: "Derive an artist's base technical sound and each album's differences from imported Suno songs. " +
+				"Measures each song's audio where it is here, reads the preserved style prompts, excluded styles and " +
+				"lyrics, and stores a new DRAFT profile: the artist base (what the songs share), each album group's " +
+				"departures from it, and the evidence for every line with the songs it cites (S1, S2…), measurements " +
+				"kept apart from prompt-derived traits and from the model's interpretation. useModel asks the AI for the " +
+				"style text; without it, or when no model answers, the text is written from the evidence and says so. " +
+				"parentId reruns a profile as a new version (empty fields take the parent's) with an optional " +
+				"refinement. Writes nothing to imports, tracks, artists or albums — apply_sound_profile does that.",
+			binding: "BuildSoundProfile",
+			schema: object(map[string]any{
+				"name":       text("the profile's name"),
+				"artistId":   text("the existing artist it is for"),
+				"artistName": text("a new artist's name, when artistId is empty"),
+				"songs": array("the chosen imports", object(map[string]any{
+					"importId": text("the import id"),
+					"group":    text("the album group key it belongs to; empty informs the base only"),
+				}, "importId")),
+				"groups": array("the album groups", object(map[string]any{
+					"key":     text("this profile's name for it, which songs refer to"),
+					"name":    text("the album's name"),
+					"albumId": text("an existing album; empty makes one with this name when applied"),
+				}, "key")),
+				"refinement": text("the producer's direction for this version"),
+				"parentId":   text("a profile to rerun as a new version"),
+				"useModel":   boolean("ask the AI to write the style text"),
+				"remeasure":  boolean("measure every song again rather than reuse earlier measurements"),
+			}),
+			run: with(func(app *App, in SoundProfileRequest) map[string]any {
+				return answer(app.BuildSoundProfile(in))
+			}),
+		},
+		{
+			name:        "list_sound_profiles",
+			description: "Every version of every sound profile, newest first, with its status (draft or applied).",
+			binding:     "ListSoundProfiles",
+			schema:      object(map[string]any{}),
+			run: with(func(app *App, _ noArgs) map[string]any {
+				return answer(app.ListSoundProfiles())
+			}),
+		},
+		{
+			name:        "get_sound_profile",
+			description: "One sound profile version whole: songs, measurements, evidence with citations, generated text and the draft.",
+			binding:     "GetSoundProfile",
+			schema:      object(map[string]any{"id": text("the profile id (sprof_…)")}, "id"),
+			run: with(func(app *App, in idArg) map[string]any {
+				return answer(app.GetSoundProfile(in.ID))
+			}),
+		},
+		{
+			name: "save_sound_profile_draft",
+			description: "Store edits to a profile's draft text (the base style and album styles) and its name. " +
+				"The generated text is kept beside the edits; nothing is applied.",
+			binding: "SaveSoundProfileDraft",
+			schema: object(map[string]any{
+				"id":   text("the profile id"),
+				"name": text("a new name; empty keeps it"),
+				"draft": object(map[string]any{
+					"baseStyle": text("the artist base style"),
+					"albums": array("album styles", object(map[string]any{
+						"key":   text("the album group key"),
+						"style": text("the album's own style"),
+					}, "key")),
+				}),
+			}, "id", "draft"),
+			run: with(func(app *App, in struct {
+				ID    string       `json:"id"`
+				Name  string       `json:"name"`
+				Draft ProfileDraft `json:"draft"`
+			}) map[string]any {
+				return answer(app.SaveSoundProfileDraft(in.ID, in.Name, in.Draft))
+			}),
+		},
+		{
+			name: "apply_sound_profile",
+			description: "Write a profile's draft text to the artist's base style and each album's technical style, " +
+				"making the artist or a named album when it does not exist. Remembers every style it replaced. " +
+				"Imports and their tracks are untouched. Only when the producer has said to.",
+			binding: "ApplySoundProfile",
+			schema:  object(map[string]any{"id": text("the profile id")}, "id"),
+			run: with(func(app *App, in idArg) map[string]any {
+				return answer(app.ApplySoundProfile(in.ID))
+			}),
+		},
+		{
+			name:        "delete_sound_profile",
+			description: "Delete one profile version. Other versions, the songs and anything it was applied to stay.",
+			binding:     "DeleteSoundProfile",
+			schema:      object(map[string]any{"id": text("the profile id")}, "id"),
+			run: with(func(app *App, in idArg) map[string]any {
+				return done(app.DeleteSoundProfile(in.ID))
+			}),
+		},
+		{
 			name: "save_track",
 			description: "Create or update a track. Omit id to create; a new track with no " +
 				"position goes on the end. prompt is what gets pasted into Suno's Style " +
