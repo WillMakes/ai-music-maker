@@ -10,21 +10,29 @@ import {app} from '../../wailsjs/go/models'
  * tested as rules rather than through clicks.
  */
 
-export type SongState = 'in_library' | 'new' | 'review'
-export type LibraryFilter = 'not_imported' | 'review' | 'in_library' | 'all'
+export type SongState = 'in_library' | 'new' | 'review' | 'unavailable'
+export type LibraryFilter = 'not_imported' | 'new' | 'review' | 'in_library' | 'unavailable' | 'all'
 
 export const FILTERS: {id: LibraryFilter; label: string}[] = [
   {id: 'not_imported', label: 'Not imported yet'},
+  {id: 'new', label: 'Ready to import'},
   {id: 'review', label: 'Needs review'},
   {id: 'in_library', label: 'Already in library'},
+  {id: 'unavailable', label: 'Unavailable (no audio yet)'},
   {id: 'all', label: 'All'},
 ]
 
 /** A song's state; an older answer with only an import id is in the library. */
 export function songState(song: app.SunoSong): SongState {
   const state = song.library?.state
-  if (state === 'in_library' || state === 'review' || state === 'new') return state
+  if (state === 'in_library' || state === 'review' || state === 'new' || state === 'unavailable') return state
   return song.importId ? 'in_library' : 'new'
+}
+
+/** Whether an Import press may reach it: not here already, and Suno has its audio. */
+export function importable(song: app.SunoSong): boolean {
+  const state = songState(song)
+  return state === 'new' || state === 'review'
 }
 
 export function shownBy(song: app.SunoSong, filter: LibraryFilter): boolean {
@@ -33,25 +41,71 @@ export function shownBy(song: app.SunoSong, filter: LibraryFilter): boolean {
     case 'not_imported':
       // Needs review is not imported either: it is listed with the new ones,
       // marked, so it is not missed.
-      return state !== 'in_library'
+      return state === 'new' || state === 'review'
+    case 'new':
     case 'review':
-      return state === 'review'
     case 'in_library':
-      return state === 'in_library'
+    case 'unavailable':
+      return state === filter
     default:
       return true
   }
 }
 
-export function countSongs(songs: app.SunoSong[]): Record<LibraryFilter, number> {
-  const out: Record<LibraryFilter, number> = {not_imported: 0, review: 0, in_library: 0, all: songs.length}
+export function countSongs(songs: app.SunoSong[]): Record<LibraryFilter, number> & {imported: number} {
+  const out = {not_imported: 0, new: 0, review: 0, in_library: 0, unavailable: 0, all: songs.length, imported: 0}
   for (const song of songs) {
     const state = songState(song)
-    if (state === 'in_library') out.in_library++
-    else out.not_imported++
-    if (state === 'review') out.review++
+    out[state]++
+    if (state === 'new' || state === 'review') out.not_imported++
+    if (state === 'in_library' && (song.library?.imported || song.importId)) out.imported++
   }
   return out
+}
+
+/** Adds a page to what is loaded, once per song: a cursor that repeats a song cannot count it twice. */
+export function addPage(songs: app.SunoSong[], page: app.SunoSong[]): app.SunoSong[] {
+  const seen = new Set(songs.map((s) => s.clipId))
+  const out = [...songs]
+  for (const song of page) {
+    if (seen.has(song.clipId)) continue
+    seen.add(song.clipId)
+    out.push(song)
+  }
+  return out
+}
+
+/**
+ * The songs as they stand after an import: each one that came in is marked
+ * imported, as the next read from Suno would say, so the whole library need
+ * not be read again.
+ */
+export function markImported(songs: app.SunoSong[], items: app.SunoImportItem[]): app.SunoSong[] {
+  const done = new Map<string, app.SunoImportItem>()
+  for (const it of items) {
+    if (it.importId && ['imported', 'already', 'audio_added'].includes(it.outcome)) done.set(it.clipId, it)
+  }
+  if (done.size === 0) return songs
+  return songs.map((song) => {
+    const it = done.get(song.clipId)
+    if (!it) return song
+    const lib = song.library
+    const here = songState(song) === 'in_library'
+    return app.SunoSong.createFrom({
+      ...song,
+      importId: it.importId,
+      library: app.SunoLibraryMatch.createFrom({
+        ...lib,
+        state: 'in_library',
+        by: here && lib?.by ? lib.by : 'import',
+        tracks: lib?.tracks ?? [],
+        candidates: [],
+        imported: true,
+        hasAudio: (here && lib?.hasAudio) || it.audioState === 'filed',
+        note: here ? lib.note : 'Imported, not on an album yet.' + (it.audioState === 'filed' ? '' : ' Its audio is not downloaded here.'),
+      }),
+    })
+  })
 }
 
 /**
@@ -68,7 +122,7 @@ export function importPlan(
   const chosen: app.SunoSong[] = []
   let hidden = 0
   for (const song of songs) {
-    if (!selected.has(song.clipId) || songState(song) === 'in_library') continue
+    if (!selected.has(song.clipId) || !importable(song)) continue
     if (shownBy(song, filter)) chosen.push(song)
     else hidden++
   }

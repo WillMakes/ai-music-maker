@@ -107,11 +107,24 @@ only. Nothing is written and Suno is not asked again:
 `ResolveSunoSongMatch(clip, track, link|reject|clear)` stores the producer's
 answer in `suno_track_clips`. A rejection takes that track out of title
 matching for that song. It never overrides a run's own record. The page lists
-songs under *Not imported yet* (new and review), *Needs review*, *Already in
-library* and *All*, each with a count of the songs loaded. A song in the
-library cannot be selected, and Import takes only the selected songs the
+songs under *Not imported yet* (new and review), *Ready to import* (new),
+*Needs review*, *Already in library*, *Unavailable (no audio yet)* and *All*,
+each with a count. A song in the library, or one Suno has not finished
+(`status` other than `complete`; the browser sets `unavailable` with Suno's
+reason), cannot be selected, and Import takes only the selected songs the
 current filter shows. Importing a song a run made puts the import on that
 track, so organizing it later cannot make a second copy.
+
+The browser reads **the whole library**, 50 songs a call, following
+`next_cursor` until Suno leaves it out. It used to show one page of 24 with
+*Load more*, and on the producer's library (1,118 songs, 2026-11-27) every song
+on that first page was already here, so the page said there was nothing left
+to import when 111 songs were new and 580 needed review. While it reads, a
+status line counts the songs so far and the counts carry a `+`. A read that is
+stopped or fails part way says so, keeps what it has, and can carry on from
+the cursor where it stopped. A listing answer with neither `items` nor `clips`
+is an error, not an empty library. The *Imported* tab lists only songs brought
+in with Import; songs made here are on their tracks and are not listed there.
 
 ### Organizing what was imported
 

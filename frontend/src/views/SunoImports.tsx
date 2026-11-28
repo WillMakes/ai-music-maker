@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useMemo, useState} from 'react'
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react'
 import {AudioLines, CheckCircle2, CircleAlert, Download, ExternalLink, FolderInput, Loader2, Plus, RefreshCw} from 'lucide-react'
 import {
   AssignSunoImport,
@@ -26,10 +26,13 @@ import {useDataChanged} from '../lib/dataChanged'
 import {toMessage} from '../lib/errors'
 import {duration, when} from '../lib/format'
 import {
+  addPage,
   countSongs,
   FILTERS,
+  importable,
   importPlan,
   type LibraryFilter,
+  markImported,
   resolved,
   selectNew,
   shownBy,
@@ -224,6 +227,18 @@ function OrganizerLoader({
 // The Suno library
 // ---------------------------------------------------------------------------
 
+/**
+ * How far the read of the Suno library got. The browser reads every page by
+ * itself: one page used to stand for the whole library, so a first page of
+ * songs already here read as "nothing left to import" when hundreds were.
+ */
+type LoadPhase = 'loading' | 'complete' | 'stopped' | 'error'
+
+/** Suno's largest page, so a library of a thousand songs is ~20 reads. */
+const PAGE_SIZE = 50
+/** A runaway cursor stops here, reported as stopped, never as complete. */
+const MAX_PAGES = 400
+
 function LibraryBrowser({
   onImported,
   onOrganize,
@@ -232,13 +247,14 @@ function LibraryBrowser({
   onOrganize: (importIds: string[], from?: string) => void
 }) {
   const [collections, setCollections] = useState<app.SunoCollections | null>(null)
+  const [collectionsError, setCollectionsError] = useState('')
   const [source, setSource] = useState('')
   const [visibility, setVisibility] = useState('')
   const [text, setText] = useState('')
   const [query, setQuery] = useState('')
   const [songs, setSongs] = useState<app.SunoSong[]>([])
   const [cursor, setCursor] = useState('')
-  const [loading, setLoading] = useState(false)
+  const [phase, setPhase] = useState<LoadPhase>('loading')
   const [error, setError] = useState('')
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [importing, setImporting] = useState(false)
@@ -246,41 +262,79 @@ function LibraryBrowser({
   // and the songs already here are what made the list hard to read.
   const [filter, setFilter] = useState<LibraryFilter>('not_imported')
   const [resolveError, setResolveError] = useState('')
+  // Each read has its number; a Stop, a Refresh or a new search moves it on,
+  // and the pages of the read before are dropped as they arrive.
+  const run = useRef(0)
 
   useEffect(() => {
     ListSunoCollections()
-      .then(setCollections)
-      .catch(() => setCollections(null))
+      .then((c) => {
+        setCollections(c)
+        setCollectionsError('')
+      })
+      .catch((err) => {
+        setCollections(null)
+        setCollectionsError(toMessage(err))
+      })
   }, [])
 
   const load = useCallback(
-    (from: string) => {
-      setLoading(true)
+    async (from: string) => {
+      const mine = ++run.current
+      setPhase('loading')
       setError('')
-      BrowseSunoLibrary(
-        app.SunoBrowseQuery.createFrom({
-          text: query,
-          workspaceId: source.startsWith('ws:') ? source.slice(3) : '',
-          playlistId: source.startsWith('pl:') ? source.slice(3) : '',
-          visibility,
-          liked: false,
-          cursor: from,
-          limit: 24,
-        }),
-      )
-        .then((page) => {
-          setSongs((current) => (from ? [...current, ...page.songs] : page.songs))
-          setCursor(page.nextCursor)
-        })
-        .catch((err) => setError(toMessage(err)))
-        .finally(() => setLoading(false))
+      if (!from) {
+        setSongs([])
+        setCursor('')
+      }
+      let next = from
+      try {
+        for (let pages = 0; ; pages++) {
+          if (pages >= MAX_PAGES) {
+            setPhase('stopped')
+            setError(`Stopped after ${MAX_PAGES} pages; Continue reads on from there.`)
+            return
+          }
+          const page = await BrowseSunoLibrary(
+            app.SunoBrowseQuery.createFrom({
+              text: query,
+              workspaceId: source.startsWith('ws:') ? source.slice(3) : '',
+              playlistId: source.startsWith('pl:') ? source.slice(3) : '',
+              visibility,
+              liked: false,
+              cursor: next,
+              limit: PAGE_SIZE,
+            }),
+          )
+          if (run.current !== mine) return
+          setSongs((current) => addPage(current, page.songs ?? []))
+          if (page.nextCursor && page.nextCursor === next) {
+            throw new Error('Suno answered the same page twice, so reading stopped rather than repeat it.')
+          }
+          next = page.nextCursor ?? ''
+          setCursor(next)
+          if (!next) break
+        }
+        setPhase('complete')
+      } catch (err) {
+        if (run.current !== mine) return
+        setError(toMessage(err))
+        setPhase('error')
+      }
     },
     [query, source, visibility],
   )
   useEffect(() => {
     setSelected(new Set())
-    load('')
+    void load('')
+    return () => {
+      run.current++
+    }
   }, [load])
+  const stop = () => {
+    run.current++
+    setPhase('stopped')
+  }
 
   const toggle = (id: string) =>
     setSelected((current) => {
@@ -289,6 +343,7 @@ function LibraryBrowser({
       else next.add(id)
       return next
     })
+  const complete = phase === 'complete'
   const counts = useMemo(() => countSongs(songs), [songs])
   const shown = songs.filter((s) => shownBy(s, filter))
   // Selected, shown and not here already: nothing hidden by the filter, and
@@ -310,6 +365,22 @@ function LibraryBrowser({
     : source.startsWith('pl:')
       ? collections?.playlists.find((p) => 'pl:' + p.id === source)?.name
       : undefined
+  // A count of a read that did not finish is a floor, and says so.
+  const count = (n: number) => (complete ? String(n) : `${n}+`)
+  const where = query ? 'matching songs' : source ? 'songs in this collection' : 'songs in your Suno library'
+  const noneShown = !complete
+    ? `None of the ${songs.length} songs read so far — the rest are not read yet.`
+    : filter === 'not_imported'
+      ? `All ${songs.length} ${where} are in your library already.`
+      : filter === 'new'
+        ? counts.review
+          ? `No song is plainly new; ${counts.review} need review.`
+          : `All ${songs.length} ${where} are in your library already.`
+        : filter === 'review'
+          ? 'No song needs review.'
+          : filter === 'unavailable'
+            ? 'Suno has finished audio for every song.'
+            : 'No song is in your library yet.'
 
   return (
     <div className="space-y-4">
@@ -355,8 +426,32 @@ function LibraryBrowser({
           ]}
         />
       </div>
+      {collectionsError && (
+        <p className="text-xs text-warn">
+          Your Suno workspaces and playlists could not be listed ({collectionsError}). All your songs can still be
+          browsed.
+        </p>
+      )}
       {source.startsWith('pl:') && query && (
         <p className="text-xs text-fg-muted">Suno searches a playlist&apos;s songs no further; the search is ignored here.</p>
+      )}
+
+      <LoadStatus
+        phase={phase}
+        loaded={songs.length}
+        error={error}
+        where={where}
+        canContinue={!!cursor}
+        onStop={stop}
+        onContinue={() => void load(cursor)}
+        onRetry={() => void load('')}
+      />
+      {songs.length > 0 && (
+        <p className="text-xs text-fg-muted" aria-label="Library summary">
+          {count(counts.new)} ready to import · {count(counts.review)} need review · {count(counts.in_library)} already
+          in your library{counts.imported ? ` (${counts.imported} imported from Suno)` : ''} ·{' '}
+          {count(counts.unavailable)} unavailable
+        </p>
       )}
 
       <div className="flex flex-wrap items-center gap-2">
@@ -383,20 +478,20 @@ function LibraryBrowser({
             Clear
           </button>
         )}
-        <button className="sm-button sm-button-quiet" type="button" onClick={() => load('')}>
+        <button className="sm-button sm-button-quiet" type="button" onClick={() => void load('')}>
           <RefreshCw size={14} />
           Refresh
         </button>
-        <div className="ml-auto w-64">
+        <div className="ml-auto w-72">
           <SelectField
             label="Show"
             value={filter}
             onChange={(v) => setFilter(v as LibraryFilter)}
-            options={FILTERS.map((f) => ({value: f.id, label: `${f.label} (${counts[f.id]})`}))}
+            options={FILTERS.map((f) => ({value: f.id, label: `${f.label} (${count(counts[f.id])})`}))}
           />
         </div>
       </div>
-      {(hidden > 0 || review > 0 || cursor) && songs.length > 0 && (
+      {(hidden > 0 || review > 0) && songs.length > 0 && (
         <div className="space-y-1 text-xs text-fg-muted">
           {hidden > 0 && (
             <p>
@@ -410,66 +505,50 @@ function LibraryBrowser({
               {review === 1 ? 'it' : 'them'}.
             </p>
           )}
-          {cursor && <p>Counts are of the {songs.length} songs loaded so far; load more to count the rest.</p>}
         </div>
       )}
       {resolveError && <p className="text-sm text-danger">{resolveError}</p>}
 
-      {error && <p className="text-sm text-danger">{error}</p>}
-      {songs.length === 0 && !loading && !error ? (
-        <p className="text-sm text-fg-muted">
-          {query
-            ? `No songs in your Suno library match “${query}”.`
-            : source
-              ? 'This Suno collection has no songs.'
-              : 'Your Suno library has no songs yet. Make some on suno.com, or plan an album here and make it with “Create via Suno MCP”.'}
-        </p>
-      ) : (
-        shown.length === 0 ? (
-          !loading && <p className="text-sm text-fg-muted">
-            {filter === 'not_imported'
-              ? 'Every song loaded is in your library already.'
-              : filter === 'review'
-                ? 'No song loaded needs review.'
-                : 'No song loaded is in your library yet.'}
+      {songs.length === 0 ? (
+        complete && (
+          <p className="text-sm text-fg-muted">
+            {query
+              ? `No songs in your Suno library match “${query}”.`
+              : source
+                ? 'This Suno collection has no songs.'
+                : 'Your Suno library has no songs yet. Make some on suno.com, or plan an album here and make it with “Create via Suno MCP”.'}
           </p>
-        ) : (
-          <ul className="divide-y divide-edge rounded-md border border-edge">
-            {shown.map((song) => (
-              <LibrarySong
-                key={song.clipId}
-                song={song}
-                selected={selected.has(song.clipId)}
-                onToggle={() => toggle(song.clipId)}
-                onResolve={(track, decision) => void resolve(song, track, decision)}
-              />
-            ))}
-          </ul>
         )
+      ) : shown.length === 0 ? (
+        <p className="text-sm text-fg-muted">{noneShown}</p>
+      ) : (
+        <ul className="divide-y divide-edge rounded-md border border-edge">
+          {shown.map((song) => (
+            <LibrarySong
+              key={song.clipId}
+              song={song}
+              selected={selected.has(song.clipId)}
+              onToggle={() => toggle(song.clipId)}
+              onResolve={(track, decision) => void resolve(song, track, decision)}
+            />
+          ))}
+        </ul>
       )}
-      <div className="flex items-center gap-2">
-        {loading && <Loader2 size={15} className="animate-spin text-fg-muted" />}
-        {cursor && !loading && (
-          <button className="sm-button sm-button-quiet" type="button" onClick={() => load(cursor)}>
-            Load more
-          </button>
-        )}
-      </div>
 
       {importing && (
         <ImportDialog
           songs={chosen}
-          onClose={() => {
+          onClose={(changed) => {
             setImporting(false)
-            // A stopped import may still have brought some in.
-            load('')
+            // An import that ended in an error may still have brought some in.
+            if (changed) void load('')
           }}
-          onDone={(organize) => {
+          onDone={(organize, items) => {
             setSelected(new Set())
             setImporting(false)
-            // Once, at the end, for the "imported" marks — not on every song's
-            // write, which would re-read Suno mid-import.
-            load('')
+            // Marked from the report rather than by reading the whole library
+            // again; Refresh reads it afresh.
+            setSongs((current) => markImported(current, items))
             if (organize.length > 0) onOrganize(organize, fromName)
             else onImported()
           }}
@@ -479,10 +558,75 @@ function LibraryBrowser({
   )
 }
 
-const SONG_STATE: Record<string, {label: string; tone: 'ok' | 'warn' | 'muted'}> = {
+/** Where the read of the library stands, always in view: never a silent partial list. */
+function LoadStatus({
+  phase,
+  loaded,
+  error,
+  where,
+  canContinue,
+  onStop,
+  onContinue,
+  onRetry,
+}: {
+  phase: LoadPhase
+  loaded: number
+  error: string
+  where: string
+  canContinue: boolean
+  onStop: () => void
+  onContinue: () => void
+  onRetry: () => void
+}) {
+  if (phase === 'loading') {
+    return (
+      <div role="status" className="flex items-center gap-2 text-sm text-fg-muted">
+        <Loader2 size={15} className="animate-spin" />
+        <span>
+          Reading {where}… {loaded} so far. The counts grow as each page comes in.
+        </span>
+        <button className="sm-button sm-button-quiet" type="button" onClick={onStop}>
+          Stop reading
+        </button>
+      </div>
+    )
+  }
+  if (phase === 'complete') {
+    return (
+      <p role="status" className="flex items-center gap-2 text-sm text-fg-muted">
+        <CheckCircle2 size={15} className="text-ok" />
+        All {loaded} {where} read.
+      </p>
+    )
+  }
+  const failed = phase === 'error'
+  return (
+    <div role="alert" className={'flex flex-wrap items-center gap-2 text-sm ' + (failed ? 'text-danger' : 'text-warn')}>
+      <CircleAlert size={15} />
+      <span>
+        {failed
+          ? loaded === 0
+            ? `Your Suno library could not be read: ${error}`
+            : `Suno stopped answering after ${loaded} songs: ${error} The list and counts below are incomplete.`
+          : `Stopped after ${loaded} songs. The list and counts below are of those only.${error ? ' ' + error : ''}`}
+      </span>
+      {canContinue && loaded > 0 && (
+        <button className="sm-button sm-button-quiet" type="button" onClick={onContinue}>
+          {failed ? 'Try the rest again' : 'Continue reading'}
+        </button>
+      )}
+      <button className="sm-button sm-button-quiet" type="button" onClick={onRetry}>
+        Start over
+      </button>
+    </div>
+  )
+}
+
+const SONG_STATE: Record<string, {label: string; tone: 'ok' | 'warn' | 'danger' | 'muted'}> = {
   in_library: {label: 'In library', tone: 'ok'},
   review: {label: 'Needs review', tone: 'warn'},
-  new: {label: 'Not imported', tone: 'muted'},
+  new: {label: 'Ready to import', tone: 'muted'},
+  unavailable: {label: 'Unavailable', tone: 'danger'},
 }
 
 /**
@@ -503,8 +647,9 @@ function LibrarySong({
 }) {
   const state = songState(song)
   const lib = song.library
-  const pill = SONG_STATE[state]
   const here = state === 'in_library'
+  const pill = here && (lib?.imported || song.importId) ? {label: 'Imported', tone: 'ok' as const} : SONG_STATE[state]
+  const canImport = importable(song)
   // Only a match the app guessed, or one the producer made, can be taken
   // back; an id the app recorded is not a guess.
   const guessed = here && (lib?.by === 'title_style' || lib?.by === 'title_take')
@@ -515,9 +660,15 @@ function LibrarySong({
         type="checkbox"
         className="mt-3"
         aria-label={'Select ' + song.title}
-        title={here ? 'Already in your library — nothing to import' : undefined}
-        disabled={here}
-        checked={selected && !here}
+        title={
+          here
+            ? 'Already in your library — nothing to import'
+            : !canImport
+              ? 'Suno has no finished audio for this song'
+              : undefined
+        }
+        disabled={!canImport}
+        checked={selected && canImport}
         onChange={onToggle}
       />
       <Cover url={song.coverUrl} name={song.title} size={40} />
@@ -530,7 +681,15 @@ function LibrarySong({
         <p className="truncate text-xs text-fg-muted" title={song.style}>
           {song.style || 'No style prompt'}
         </p>
-        {lib?.note && <p className={'text-xs ' + (state === 'review' ? 'text-warn' : 'text-fg-muted')}>{lib.note}</p>}
+        {lib?.note && (
+          <p
+            className={
+              'text-xs ' + (state === 'review' ? 'text-warn' : state === 'unavailable' ? 'text-danger' : 'text-fg-muted')
+            }
+          >
+            {lib.note}
+          </p>
+        )}
         {(guessed || linked) && lib.tracks.length > 0 && (
           <div className="flex flex-wrap gap-2 pt-1">
             {lib.tracks.map((t) => (
@@ -610,9 +769,10 @@ function ImportDialog({
   onDone,
 }: {
   songs: app.SunoSong[]
-  onClose: () => void
-  /** With the import ids to review and assign now, or none for later. */
-  onDone: (organize: string[]) => void
+  /** changed: an import was started, so some songs may have come in. */
+  onClose: (changed: boolean) => void
+  /** With the import ids to review and assign now, or none for later, and every song's outcome. */
+  onDone: (organize: string[], items: app.SunoImportItem[]) => void
 }) {
   const [account, setAccount] = useState<app.SunoAccount | null>(null)
   const [audio, setAudio] = useState(false)
@@ -672,19 +832,22 @@ function ImportDialog({
   return (
     <Modal
       title={`Import ${songs.length} ${songs.length === 1 ? 'song' : 'songs'} from Suno`}
-      onClose={running ? () => {} : report ? () => onDone([]) : onClose}
+      onClose={running ? () => {} : report ? () => onDone([], report.items) : () => onClose(!!error)}
       footer={
         <div className="flex justify-end gap-2">
           {report ? (
             <>
-              <button className="sm-button sm-button-quiet" type="button" onClick={() => onDone([])}>
+              <button className="sm-button sm-button-quiet" type="button" onClick={() => onDone([], report.items)}>
                 Organize later
               </button>
               <button
                 className="sm-button sm-button-primary"
                 type="button"
                 disabled={ready.length === 0}
-                onClick={() => onDone(ready.map((it) => it.importId))}
+                onClick={() => onDone(
+                  ready.map((it) => it.importId),
+                  report.items,
+                )}
               >
                 Review and assign {ready.length} {ready.length === 1 ? 'song' : 'songs'}
               </button>
@@ -703,7 +866,7 @@ function ImportDialog({
             </button>
           ) : (
             <>
-              <button className="sm-button sm-button-quiet" type="button" onClick={onClose}>
+              <button className="sm-button sm-button-quiet" type="button" onClick={() => onClose(!!error)}>
                 Cancel
               </button>
               <button className="sm-button sm-button-primary" type="button" onClick={() => void start()}>
@@ -868,7 +1031,7 @@ function ImportedList({
       <EmptyState
         icon={Download}
         title="Nothing imported yet"
-        body="Choose songs under Your Suno library and import them. Reading your Suno library costs nothing."
+        body="Choose songs under Your Suno library and import them. Reading your Suno library costs nothing. Songs made here with Create via Suno MCP are on their tracks already and are not listed here."
         action={
           <button className="sm-button sm-button-primary" type="button" onClick={onBrowse}>
             Browse your Suno library
@@ -886,6 +1049,7 @@ function ImportedList({
     })
   return (
     <div className="space-y-3">
+      <ImportedScope onBrowse={onBrowse} />
       <div className="flex flex-wrap items-center gap-2">
         <button
           className="sm-button sm-button-primary"
@@ -951,6 +1115,23 @@ function ImportedList({
         </ul>
       )}
     </div>
+  )
+}
+
+/**
+ * What this list is and is not. Songs made here with "Create via Suno MCP", or
+ * filed by the extension's recording, are on their tracks already; they are
+ * not imports, so a short list here is not a short Suno library.
+ */
+function ImportedScope({onBrowse}: {onBrowse: () => void}) {
+  return (
+    <p className="text-xs text-fg-muted">
+      Songs brought in from Suno with Import. Songs made here, or recorded off Suno onto a track, are already on their
+      tracks and are not listed here.{' '}
+      <button type="button" className="text-accent hover:underline" onClick={onBrowse}>
+        See every song in your Suno library
+      </button>
+    </p>
   )
 }
 

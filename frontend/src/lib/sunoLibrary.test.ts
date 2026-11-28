@@ -1,6 +1,6 @@
 import {describe, expect, it} from 'vitest'
 import {app} from '../../wailsjs/go/models'
-import {countSongs, importPlan, resolved, selectNew, shownBy, songState} from './sunoLibrary'
+import {addPage, countSongs, importPlan, markImported, resolved, selectNew, shownBy, songState} from './sunoLibrary'
 
 const track = (id: string, name: string, why: string[] = []) =>
   app.SunoMatchTrack.createFrom({trackId: id, trackName: name, albumId: 'al', albumName: 'Album', artistId: 'ar', artistName: 'Artist', hasTake: false, why})
@@ -24,7 +24,7 @@ const songs = [
 
 describe('Suno library filters', () => {
   it('counts each filter, review included in not imported', () => {
-    expect(countSongs(songs)).toEqual({not_imported: 3, review: 1, in_library: 3, all: 6})
+    expect(countSongs(songs)).toEqual({not_imported: 3, new: 2, review: 1, in_library: 3, unavailable: 0, all: 6, imported: 1})
     expect(songs.filter((s) => shownBy(s, 'not_imported')).map((s) => s.clipId)).toEqual(['new-1', 'new-2', 'maybe'])
     expect(songs.filter((s) => shownBy(s, 'in_library')).length).toBe(3)
     expect(songs.filter((s) => shownBy(s, 'all')).length).toBe(6)
@@ -83,5 +83,39 @@ describe('answering a review', () => {
     const undone = resolved(linked, linked.library.tracks[0], 'clear')
     expect(undone.library.state).toBe('review')
     expect(undone.library.candidates.map((t) => t.trackId)).toEqual(['b'])
+  })
+})
+
+describe('Suno library: songs Suno has no audio for, and reading page by page', () => {
+  const unfinished = song('streaming', 'unavailable', {note: 'Suno has not finished this song yet'})
+
+  it('counts an unavailable song apart, and never imports it', () => {
+    const all = [...songs, unfinished]
+    const counts = countSongs(all)
+    expect(counts.unavailable).toBe(1)
+    expect(counts.not_imported).toBe(3)
+    expect(all.filter((s) => shownBy(s, 'unavailable')).map((s) => s.clipId)).toEqual(['streaming'])
+    expect(all.filter((s) => shownBy(s, 'not_imported')).map((s) => s.clipId)).not.toContain('streaming')
+    expect(importPlan(all, new Set(['streaming', 'new-1']), 'all').chosen.map((s) => s.clipId)).toEqual(['new-1'])
+  })
+
+  it('adds a page once per song, so a repeated song is not counted twice', () => {
+    const first = addPage([], [songs[0], songs[3]])
+    const next = addPage(first, [songs[3], songs[4]])
+    expect(next.map((s) => s.clipId)).toEqual(['saved-take', 'new-1', 'new-2'])
+  })
+
+  it('marks what an import brought in, and leaves the rest as they were', () => {
+    const after = markImported(songs, [
+      app.SunoImportItem.createFrom({clipId: 'new-1', importId: 'imp9', outcome: 'imported', audioState: 'needs_credit'}),
+      app.SunoImportItem.createFrom({clipId: 'new-2', importId: '', outcome: 'failed'}),
+    ])
+    const one = after.find((s) => s.clipId === 'new-1')!
+    expect(songState(one)).toBe('in_library')
+    expect(one.library.imported).toBe(true)
+    expect(one.library.hasAudio).toBe(false)
+    expect(one.importId).toBe('imp9')
+    expect(songState(after.find((s) => s.clipId === 'new-2')!)).toBe('new')
+    expect(countSongs(after).imported).toBe(2)
   })
 })

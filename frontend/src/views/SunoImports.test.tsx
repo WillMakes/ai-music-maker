@@ -203,7 +203,9 @@ describe('Suno library: what is here already', () => {
     const saved = screen.getByLabelText('Select Made Here')
     expect(saved).toHaveProperty('disabled', true)
     expect(screen.getByLabelText('Select Imported Before')).toHaveProperty('disabled', true)
-    expect(screen.getAllByText('In library')).toHaveLength(2)
+    expect(screen.getAllByText('In library')).toHaveLength(1)
+    // The import is named as one; the tab of that name is the other match.
+    expect(screen.getAllByText('Imported')).toHaveLength(2)
     expect(screen.getByText('Saved as a take on Made Here — Season 3.')).toBeTruthy()
     expect(screen.getByText('Audio not downloaded')).toBeTruthy()
     fireEvent.click(saved)
@@ -267,5 +269,83 @@ describe('Home page Suno card', () => {
     expect(screen.getByText('3 imported songs are not on an album yet.')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', {name: 'Review and assign'}))
     expect(onGo).toHaveBeenLastCalledWith({view: 'suno-imports', tab: 'imported'})
+  })
+})
+
+describe('Suno library: the whole library, never one page of it', () => {
+  // The producer's library on 2026-11-27: the first page Suno answers is all
+  // songs already here (24 of 24), and the songs left to import come later.
+  const here = (n: number) =>
+    Array.from({length: n}, (_, i) =>
+      matched(`c-here-${i}`, `Here ${i}`, {state: 'in_library', by: 'take', hasAudio: true, tracks: [onTrack('t' + i, `Here ${i}`)]}),
+    )
+
+  it('reads on past a first page of songs already here, and counts all of them', async () => {
+    bindings.BrowseSunoLibrary.mockImplementation(async (q: app.SunoBrowseQuery) =>
+      q.cursor === ''
+        ? {songs: here(24), nextCursor: 'p2', tool: 'library-list'}
+        : q.cursor === 'p2'
+          ? {
+              songs: [
+                matched('c-late', 'Made On Suno', {state: 'new'}),
+                matched('c-wait', 'Still Making', {state: 'unavailable', note: 'Suno has not finished this song yet (it is streaming) — it can be imported once it is.'}),
+              ],
+              nextCursor: '',
+              tool: 'library-list',
+            }
+          : Promise.reject(new Error('unexpected cursor ' + q.cursor)),
+    )
+    page()
+    expect(await screen.findByLabelText('Select Made On Suno')).toBeTruthy()
+    expect(await screen.findByText('All 26 songs in your Suno library read.')).toBeTruthy()
+    expect(bindings.BrowseSunoLibrary).toHaveBeenCalledTimes(2)
+    expect(bindings.BrowseSunoLibrary.mock.calls[0][0].limit).toBe(50)
+    expect(screen.queryByText(/in your library already/)).toBeNull()
+    expect(screen.getByRole('option', {name: 'Ready to import (1)'})).toBeTruthy()
+    expect(screen.getByRole('option', {name: 'Already in library (24)'})).toBeTruthy()
+    expect(screen.getByRole('option', {name: 'Unavailable (no audio yet) (1)'})).toBeTruthy()
+
+    // A song Suno has not finished is shown, said why, and cannot be chosen.
+    fireEvent.change(screen.getByLabelText('Show'), {target: {value: 'unavailable'}})
+    expect(screen.getByLabelText('Select Still Making')).toHaveProperty('disabled', true)
+    expect(screen.getByText('Unavailable')).toBeTruthy()
+    expect(screen.getByText(/it is streaming/)).toBeTruthy()
+  })
+
+  it('says a read that failed part way is incomplete, and carries on from where it stopped', async () => {
+    let fail = true
+    bindings.BrowseSunoLibrary.mockImplementation(async (q: app.SunoBrowseQuery) => {
+      if (q.cursor === '') return {songs: here(24), nextCursor: 'p2', tool: 'library-list'}
+      if (fail) throw new Error('Suno is rate limiting this account.')
+      return {songs: [matched('c-late', 'Made On Suno', {state: 'new'})], nextCursor: '', tool: 'library-list'}
+    })
+    page()
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toMatch(/Suno stopped answering after 24 songs: Suno is rate limiting this account\..*incomplete/)
+    // Never "everything is here": the counts are floors, and say so.
+    expect(screen.queryByText(/in your library already/)).toBeNull()
+    expect(screen.getByText(/None of the 24 songs read so far/)).toBeTruthy()
+    expect(screen.getByRole('option', {name: 'Not imported yet (0+)'})).toBeTruthy()
+
+    fail = false
+    fireEvent.click(within(alert).getByRole('button', {name: 'Try the rest again'}))
+    expect(await screen.findByLabelText('Select Made On Suno')).toBeTruthy()
+    expect(bindings.BrowseSunoLibrary.mock.lastCall?.[0].cursor).toBe('p2')
+    expect(await screen.findByText('All 25 songs in your Suno library read.')).toBeTruthy()
+  })
+
+  it('says when the library could not be read at all, rather than that it is empty', async () => {
+    bindings.BrowseSunoLibrary.mockRejectedValue(new Error("Suno's library-list answer had no song list in it"))
+    page()
+    expect((await screen.findByRole('alert')).textContent).toMatch(/could not be read: Suno's library-list answer had no song list/)
+    expect(screen.queryByText(/has no songs yet/)).toBeNull()
+  })
+
+  it('tells the imported list apart from the Suno library', async () => {
+    bindings.ListSunoImports.mockResolvedValue([imp('i1', 'One'), imp('i2', 'Two')])
+    page('imported')
+    expect(await screen.findByText(/Songs made here, or recorded off Suno onto a track, are already on their tracks/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', {name: 'See every song in your Suno library'}))
+    expect(await screen.findByLabelText('Search titles and styles')).toBeTruthy()
   })
 })
