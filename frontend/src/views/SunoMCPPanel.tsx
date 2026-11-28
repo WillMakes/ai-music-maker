@@ -112,19 +112,20 @@ const TRACK_STATE: Record<string, string> = {
   in_library: 'In your Suno library',
   failed: 'Failed',
   skipped: 'Not sent',
-  waiting: 'Waiting for room in Suno',
+  waiting: 'Not sent — Suno is full',
 }
 
 /**
  * How each kind of recovery is offered (sunomcp.go's sunoRecover*). The words
- * say what the press does to the account, because that is where they differ:
- * only a retry and a remake can make new songs, and only a remake does when
- * songs for the track already exist.
+ * say what the press does to the account. Every one goes under the track's
+ * own request key from this run, so none can make a second pair of songs for
+ * a track; a track whose songs both failed in Suno has no recovery at all —
+ * making it again is a new run.
  */
 const RECOVERY: Record<string, {label: string; hint: string}> = {
   retry: {
     label: 'Send again',
-    hint: 'Suno made nothing for this track, so it is sent again as it reads now.',
+    hint: 'Suno made nothing for this track. It is sent again exactly as before, under the same request.',
   },
   replay: {
     label: 'Recover',
@@ -134,20 +135,17 @@ const RECOVERY: Record<string, {label: string; hint: string}> = {
     label: 'Check again',
     hint: 'Reads the songs Suno already made for this track and files them. Nothing new is made.',
   },
-  remake: {
-    label: 'Make again',
-    hint: 'Both songs failed in Suno. This makes a new pair and spends credits again.',
-  },
 }
 
 function RunProgress({run, albumId}: {run: app.SunoAlbumRun; albumId: string}) {
   const running = run.state === 'running'
   const [retryError, setRetryError] = useState('')
   const [retrying, setRetrying] = useState(false)
-  // "Retry all" leaves out remakes: they spend again on a track Suno already
-  // made songs for, so each is its own press.
-  const recoverable = run.tracks.filter((t) => t.recovery && t.recovery !== 'remake')
+  const recoverable = run.tracks.filter((t) => t.recovery && RECOVERY[t.recovery])
   const retry = async (trackIds: string[]) => {
+    // One press at a time from this window; the backend refuses a track
+    // already in flight from anywhere else.
+    if (retrying) return
     setRetrying(true)
     setRetryError('')
     try {
@@ -257,7 +255,12 @@ function RunProgress({run, albumId}: {run: app.SunoAlbumRun; albumId: string}) {
       ) : (
         <>
           {run.error && (
-            <p className={'text-sm ' + (run.state === 'done' ? 'text-warn' : 'text-danger')}>
+            <p
+              className={
+                'text-sm ' +
+                (run.state === 'done' || run.state === 'waiting' ? 'text-warn' : 'text-danger')
+              }
+            >
               {run.error}
             </p>
           )}
@@ -268,7 +271,7 @@ function RunProgress({run, albumId}: {run: app.SunoAlbumRun; albumId: string}) {
               {run.after.creditsRemaining} credits left
             </p>
           )}
-          {recoverable.length > 1 && (
+          {(recoverable.length > 1 || (run.state === 'waiting' && recoverable.length > 0)) && (
             <button
               className="sm-button sm-button-quiet"
               type="button"
@@ -276,7 +279,7 @@ function RunProgress({run, albumId}: {run: app.SunoAlbumRun; albumId: string}) {
               onClick={() => void retry([])}
             >
               {retrying ? <Loader2 size={13} className="animate-spin" /> : <RotateCcw size={13} />}
-              Retry {recoverable.length} tracks
+              Retry {recoverable.length} {recoverable.length === 1 ? 'track' : 'tracks'}
             </button>
           )}
         </>
