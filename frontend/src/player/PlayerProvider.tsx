@@ -7,7 +7,13 @@ import {
   useRef,
   useState,
 } from 'react'
-import {Playlist, ReportNowPlaying, SetMediaKeys} from '../../wailsjs/go/app/App'
+import {
+  PlayerSetVolume,
+  PlayerVolume,
+  Playlist,
+  ReportNowPlaying,
+  SetMediaKeys,
+} from '../../wailsjs/go/app/App'
 import {app} from '../../wailsjs/go/models'
 import {EventsOn} from '../../wailsjs/runtime/runtime'
 import {toMessage} from '../lib/errors'
@@ -55,6 +61,21 @@ export type PlayerState = {
   /** Pick the next song at random instead of in order (#66). */
   shuffle: boolean
   toggleShuffle: () => void
+  /**
+   * The speaker's level, 0 to 1 — the app's own output, never the system's.
+   * It is the speaker's, not a song's: set while stopped it is what the next
+   * song starts at, and it is kept across restarts.
+   */
+  volume: number
+  setVolume: (level: number) => void
+  /** Silence, or back to the level before it. */
+  toggleMute: () => void
+}
+
+/** A level made safe to send: the backend clamps too, this keeps the slider honest at once. */
+export function clampVolume(level: number): number {
+  if (!(level > 0)) return 0
+  return Math.min(level, 1)
 }
 
 const PlayerContext = createContext<PlayerState | null>(null)
@@ -243,6 +264,62 @@ export function PlayerProvider({children}: {children: React.ReactNode}) {
     setQueue([])
     setIndex(0)
   }, [])
+  // The volume. The slider moves at once; the speaker follows through one
+  // call at a time — a drag fires an input event per pixel, and sending each
+  // would queue up dozens of saves behind the producer's hand. While one call
+  // is out, only the newest level waits; when it answers, that one goes.
+  // The answer is the level the backend applied, and it is shown when no
+  // newer one is waiting, so the slider ends on what the speaker plays at.
+  const [volume, setVolumeState] = useState(1)
+  const volumeTouchedRef = useRef(false)
+  const volumeSendingRef = useRef(false)
+  const volumePendingRef = useRef<number | null>(null)
+  // The level to go back to after a mute; never 0, or unmute would be silent.
+  const audibleRef = useRef(1)
+  useEffect(() => {
+    PlayerVolume()
+      .then((v) => {
+        // A level the producer already chose beats the saved one arriving late.
+        if (volumeTouchedRef.current) return
+        const level = clampVolume(v)
+        setVolumeState(level)
+        if (level > 0) audibleRef.current = level
+      })
+      .catch(() => {})
+  }, [])
+  const setVolume = useCallback((level: number) => {
+    const v = clampVolume(level)
+    volumeTouchedRef.current = true
+    setVolumeState(v)
+    if (v > 0) audibleRef.current = v
+    volumePendingRef.current = v
+    if (volumeSendingRef.current) return
+    const flush = () => {
+      const send = volumePendingRef.current
+      volumePendingRef.current = null
+      if (send === null) {
+        volumeSendingRef.current = false
+        return
+      }
+      volumeSendingRef.current = true
+      PlayerSetVolume(send)
+        .then(
+          (applied) => {
+            if (volumePendingRef.current === null) setVolumeState(clampVolume(applied))
+          },
+          (err) => setError(toMessage(err)),
+        )
+        .finally(flush)
+    }
+    flush()
+  }, [])
+  const volumeRef = useRef(volume)
+  volumeRef.current = volume
+  const toggleMute = useCallback(
+    () => setVolume(volumeRef.current > 0 ? 0 : audibleRef.current),
+    [setVolume],
+  )
+
   const toggleRepeat = useCallback(() => setRepeat((on) => !on), [])
   const toggleShuffle = useCallback(() => setShuffle((on) => !on), [])
 
@@ -315,8 +392,11 @@ export function PlayerProvider({children}: {children: React.ReactNode}) {
       toggleRepeat,
       shuffle,
       toggleShuffle,
+      volume,
+      setVolume,
+      toggleMute,
     }),
-    [queue, index, playing, position, duration, error, play, enqueue, toggle, next, previous, jumpTo, seek, clear, repeat, toggleRepeat, shuffle, toggleShuffle],
+    [queue, index, playing, position, duration, error, play, enqueue, toggle, next, previous, jumpTo, seek, clear, repeat, toggleRepeat, shuffle, toggleShuffle, volume, setVolume, toggleMute],
   )
 
   return <PlayerContext.Provider value={value}>{children}</PlayerContext.Provider>

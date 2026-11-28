@@ -2,13 +2,15 @@ import {ListMusic, Pause, Play, Repeat, Shuffle, SkipBack, SkipForward} from 'lu
 import {usePlayer} from '../player/PlayerProvider'
 import {Cover} from '../views/ArtistDetails'
 import {duration as fmtDuration} from '../lib/format'
+import {VolumeControl} from './VolumeControl'
 
 /**
  * The bar at the bottom of the application (#45): what is playing, the
  * transport, and the way into the Queue and Now Playing pages.
  *
  * Rendered only while there is a queue — an empty player bar is furniture,
- * and the app spent its first thirty issues earning that space back.
+ * and the app spent its first thirty issues earning that space back. With
+ * nothing lined up the volume is still on the Queue and Now Playing pages.
  */
 export function PlayerBar({
   onOpenNowPlaying,
@@ -108,6 +110,8 @@ export function PlayerBar({
           {fmtDuration(Math.floor(player.duration))}
         </span>
       </div>
+
+      <VolumeControl />
 
       <button
         className="sm-button sm-button-quiet px-2"

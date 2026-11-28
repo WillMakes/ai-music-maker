@@ -1,6 +1,7 @@
 import {ListMusic, Play, Trash2, Volume2} from 'lucide-react'
 import {EmptyState} from '../components/EmptyState'
 import {PageHeader} from '../components/PageHeader'
+import {VolumeControl} from '../components/VolumeControl'
 import {usePlayer} from '../player/PlayerProvider'
 import {Cover} from './ArtistDetails'
 
@@ -22,16 +23,21 @@ export function Queue() {
             : player.queue.length + (player.queue.length === 1 ? ' track' : ' tracks')
         }
         actions={
-          player.queue.length > 0 && (
-            <button
-              className="sm-button sm-button-quiet"
-              type="button"
-              onClick={player.clear}
-            >
-              <Trash2 size={15} />
-              Clear the queue
-            </button>
-          )
+          <>
+            {/* Here even when the queue is empty: the level is set before
+                the first song, not after it. */}
+            <VolumeControl />
+            {player.queue.length > 0 && (
+              <button
+                className="sm-button sm-button-quiet"
+                type="button"
+                onClick={player.clear}
+              >
+                <Trash2 size={15} />
+                Clear the queue
+              </button>
+            )}
+          </>
         }
       />
 

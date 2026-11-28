@@ -1,5 +1,6 @@
 import {ListMusic, Music4, Pause, Play, SkipBack, SkipForward} from 'lucide-react'
 import {EmptyState} from '../components/EmptyState'
+import {VolumeControl} from '../components/VolumeControl'
 import {usePlayer} from '../player/PlayerProvider'
 import {Cover} from './ArtistDetails'
 import {duration as fmtDuration} from '../lib/format'
@@ -19,6 +20,7 @@ export function NowPlaying({onOpenQueue}: {onOpenQueue: () => void}) {
         icon={Music4}
         title="Nothing playing"
         body="Press play on a track, an album or an artist and it shows up here."
+        action={<VolumeControl />}
       />
     )
   }
@@ -82,6 +84,8 @@ export function NowPlaying({onOpenQueue}: {onOpenQueue: () => void}) {
           <SkipForward size={18} />
         </button>
       </div>
+
+      <VolumeControl />
 
       <button className="sm-button sm-button-quiet" type="button" onClick={onOpenQueue}>
         <ListMusic size={15} />
