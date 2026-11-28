@@ -157,6 +157,7 @@ export function AIServiceDetail({serviceId}: {serviceId: string}) {
         </p>
         <TextField
           label="API key"
+          type="password"
           value={key}
           placeholder={service.maskedKey || 'Paste a key'}
           hint="Stored in this app's own database and never shown again."

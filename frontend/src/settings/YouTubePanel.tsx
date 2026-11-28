@@ -27,6 +27,20 @@ import {toMessage} from '../lib/errors'
  * says when one is saved.
  */
 export function YouTubePanel() {
+  return (
+    <div className="space-y-5">
+      <YouTubeChannelSetup />
+      <YouTubeMusicSection />
+    </div>
+  )
+}
+
+/**
+ * The channel and the OAuth client it signs in with — the part of the page that
+ * uploads rendered videos. Its own component so the setup guide can open this
+ * same form in place rather than keep a second copy of it.
+ */
+export function YouTubeChannelSetup() {
   const [status, setStatus] = useState<app.YouTubeStatus | null>(null)
   const [clientId, setClientId] = useState('')
   const [secret, setSecret] = useState('')
@@ -142,6 +156,7 @@ export function YouTubePanel() {
         />
         <TextField
           label="Client secret"
+          type="password"
           hint={
             status?.hasClient
               ? 'A secret is saved. Enter it again only to change the client.'
@@ -161,8 +176,6 @@ export function YouTubePanel() {
           Save the client
         </button>
       </section>
-
-      <YouTubeMusicSection />
 
       {error && <p className="text-sm text-danger">{error}</p>}
     </div>

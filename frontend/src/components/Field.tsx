@@ -56,7 +56,8 @@ export function TextField({
   onChange: (next: string) => void
   placeholder?: string
   disabled?: boolean
-  type?: 'text' | 'url' | 'number'
+  /** `password` for a secret: masked as it is typed, and never autofilled. */
+  type?: 'text' | 'url' | 'number' | 'password'
 }) {
   const id = useId()
   return (
@@ -65,6 +66,8 @@ export function TextField({
         className="sm-input"
         id={id}
         type={type}
+        autoComplete={type === 'password' ? 'off' : undefined}
+        spellCheck={type === 'password' ? false : undefined}
         value={value}
         placeholder={placeholder}
         disabled={disabled}
