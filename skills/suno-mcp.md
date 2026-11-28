@@ -17,7 +17,7 @@ afterwards, by that button or the extension.
 ## What the button does
 
 In this order, for the tracks the producer ticks (by default, every track with
-no take yet):
+no take yet and no songs already made for it in Suno):
 
 1. **account-usage** — reads the plan, the credits and the download credits,
    for the dialog to show before anything is spent. Read again at the end, so
@@ -28,8 +28,14 @@ no take yet):
    no asking for one. Before the first call the run reads Suno's tool list and
    sends only the fields audio-create still declares, so a field Suno drops is
    left out rather than failing the album.
+   Suno lets an account have only so many songs in progress at once — songs
+   being made on suno.com count too — and refuses more with
+   `concurrency_limit_exceeded`. The run keeps about three tracks in progress
+   at a time, and a track Suno turns away for that waits (*Waiting for room in
+   Suno*) and goes again when songs finish. Nothing is made or spent by a
+   refusal.
 3. **audio-wait** — all of a track's songs together, until each is complete or
-   failed; up to three tracks at once, twenty minutes each.
+   failed, twenty minutes each.
 4. **audio-download** — only if the producer ticked *File the takes into this
    album now*. Each file is filed onto its track as a take.
 
@@ -62,9 +68,28 @@ the end is where "avoid" usually sits.
   Downloading is opt-in, off unless ticked. Left off, the songs stay in the
   producer's Suno library under the track's title, and playing them through
   with the extension recording files them for nothing.
-- Pressing the button again for a track whose songs are only in the library
-  makes new songs and spends again — the app does not remember the ones it
-  left there. Say so if the producer asks how to get a song they already made.
+- The app remembers the songs a run made for each track, filed or not. The
+  dialog marks such a track *songs in Suno already* and leaves it unticked;
+  ticking it anyway makes new songs and spends again. To file songs already
+  made, play them with the extension recording, or use the Suno browser.
+
+## When a track fails
+
+A track that did not make it shows how it can be picked up, and the button
+says what it costs:
+
+- **Send again** — Suno made nothing (it refused, or the track was never
+  sent), so it is sent fresh, as it reads now.
+- **Recover** — the request went out and no answer came back, so Suno may have
+  made the songs. It is asked again under the same request, which answers the
+  songs if they exist and makes them once if not. It never makes a second pair.
+- **Check again** — Suno named the songs; only waiting on them or filing them
+  did not finish. Nothing new is made.
+- **Make again** — both songs failed in Suno. Makes a new pair and spends
+  credits again.
+
+These work on the album's last run while the app stays open; after a restart,
+a track with songs in Suno already is marked so in the dialog.
 
 ## Writing for both paths
 

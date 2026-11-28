@@ -62,21 +62,23 @@ var mcpNotOffered = map[string]string{
 	// or spends Suno credits stays in the window. A refresh from this process
 	// could rotate the refresh token out from under the window's, and the
 	// album run asks the producer to approve spending download credits.
-	"GetMCPServer":          "reads one server, which list_mcp_servers already answers for all of them",
-	"AddMCPServer":          "adds a server the app will send a sign-in to, which is the producer's to decide in Settings → MCP servers",
-	"RemoveMCPServer":       "forgets a server and revokes its sign-in, which is the producer's to do in Settings → MCP servers",
-	"AuthorizeMCPServer":    "signs in to the server in the producer's browser, which needs the window to open it and the producer to approve it",
-	"DisconnectMCPServer":   "revokes the app's sign-in to a server, which is the producer's to do in Settings → MCP servers",
-	"RefreshMCPServerTools": "calls the server with the window's sign-in, and a token refreshed from this process could rotate the window's out from under it; list_mcp_servers answers the tools last read",
-	"GetSunoAccount":        "calls Suno with the window's sign-in, for the album dialog to show before credits are spent; an assistant can ask Suno's own server under its own sign-in",
-	"StartSunoAlbumRun":     "spends the producer's Suno credits and, when approved in the album's dialog, their download credits — a cost the producer approves there, not one an agent incurs for them",
-	"GetSunoAlbumRun":       "reads a run that lives in the window's process, which this server cannot see",
-	"CancelSunoAlbumRun":    "stops a run that lives in the window's process, which this server cannot reach",
-	"BrowseSunoLibrary":     "calls Suno with the window's sign-in, and a token refreshed from this process could rotate the window's out from under it; an assistant can list the library through Suno's own server under its own sign-in",
-	"ListSunoCollections":   "calls Suno with the window's sign-in, for BrowseSunoLibrary's reason",
-	"CancelSunoImport":      "stops an import that lives in the window's process, which this server cannot reach",
-	"ResolveSunoSongMatch":  "answers the question the Suno browser asks about a song it listed through the window's sign-in, which this server cannot list (BrowseSunoLibrary's reason); the producer settles it beside the song",
-	"ImportSunoSongs":       "calls Suno with the window's sign-in and, when approved in the import page, spends the producer's download credits — a cost the producer approves there; list_suno_imports and assign_suno_import work on what it imported",
+	"GetMCPServer":           "reads one server, which list_mcp_servers already answers for all of them",
+	"AddMCPServer":           "adds a server the app will send a sign-in to, which is the producer's to decide in Settings → MCP servers",
+	"RemoveMCPServer":        "forgets a server and revokes its sign-in, which is the producer's to do in Settings → MCP servers",
+	"AuthorizeMCPServer":     "signs in to the server in the producer's browser, which needs the window to open it and the producer to approve it",
+	"DisconnectMCPServer":    "revokes the app's sign-in to a server, which is the producer's to do in Settings → MCP servers",
+	"RefreshMCPServerTools":  "calls the server with the window's sign-in, and a token refreshed from this process could rotate the window's out from under it; list_mcp_servers answers the tools last read",
+	"GetSunoAccount":         "calls Suno with the window's sign-in, for the album dialog to show before credits are spent; an assistant can ask Suno's own server under its own sign-in",
+	"StartSunoAlbumRun":      "spends the producer's Suno credits and, when approved in the album's dialog, their download credits — a cost the producer approves there, not one an agent incurs for them",
+	"GetSunoAlbumRun":        "reads a run that lives in the window's process, which this server cannot see",
+	"CancelSunoAlbumRun":     "stops a run that lives in the window's process, which this server cannot reach",
+	"RetrySunoAlbumTracks":   "recovers tracks of a run that lives in the window's process, which this server cannot reach, and may spend the producer's Suno credits — a press they make on the album",
+	"GetSunoAlbumSongCounts": "feeds the album's Suno dialog its warning about tracks already made; an assistant reads the same clip record through the Suno browser's matches",
+	"BrowseSunoLibrary":      "calls Suno with the window's sign-in, and a token refreshed from this process could rotate the window's out from under it; an assistant can list the library through Suno's own server under its own sign-in",
+	"ListSunoCollections":    "calls Suno with the window's sign-in, for BrowseSunoLibrary's reason",
+	"CancelSunoImport":       "stops an import that lives in the window's process, which this server cannot reach",
+	"ResolveSunoSongMatch":   "answers the question the Suno browser asks about a song it listed through the window's sign-in, which this server cannot list (BrowseSunoLibrary's reason); the producer settles it beside the song",
+	"ImportSunoSongs":        "calls Suno with the window's sign-in and, when approved in the import page, spends the producer's download credits — a cost the producer approves there; list_suno_imports and assign_suno_import work on what it imported",
 }
 
 // mcpTool is one tool's definition and its implementation together.

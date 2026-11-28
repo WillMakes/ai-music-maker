@@ -51,6 +51,60 @@ sends audio-create only the arguments the listed `inputSchema` declares,
 logging any it drops; a refusal naming an unknown argument is retried once
 without it.
 
+## The account's limit on songs in progress (seen 2026-11-28)
+
+Not in any schema: audio-create refuses with `concurrency_limit_exceeded` —
+"too many songs in progress on your suno.com account, please retry later" —
+once the account has a certain number of songs generating. The limit is the
+account's: songs started on suno.com, or by a second album running here,
+count. Suno does not say what the number is, and the refusal makes nothing and
+spends nothing.
+
+How the album run (`internal/app/sunomcp.go`) copes:
+
+- **A gate across every run in the process** (`sunoAccountGate`). A track holds
+  a place from just before its audio-create until its songs settle in
+  audio-wait; downloading does not hold one. It starts at 3 tracks (6 songs).
+  A refusal lowers it to what the others held then (at least 1); each track
+  that settles raises it one step, back to 3.
+- **A refused track waits, it does not fail.** It shows *Waiting for room in
+  Suno* and goes again when one of this app's tracks settles, or after a pause
+  that doubles from 15 s to 2 min when the songs crowding the account are not
+  this app's. After 20 minutes it gives up, stops sending, and leaves the rest
+  to be retried. A refusal is never retried on the few-second rate-limit timer.
+- **A refusal takes a fresh idempotency key next time.** Nothing exists under
+  the refused one, and a fresh key keeps Suno from answering the next ask with
+  a refusal it may have kept against the old one.
+
+## Recovering a track (idempotency, 2026-11-28)
+
+audio-create's `idempotency_key` replays the original resource for the same key
+and parameters (held at least 24 hours), and answers `409` to the same key with
+different input. The run keys each track `<run id>:<track id>`, with `:<n>`
+added only after Suno has definitely made nothing under the last key, and keeps
+the exact arguments it sent under each key. A track that did not make it is
+given one of four recoveries (`SunoTrackRun.recovery`), from what is known of
+what Suno did:
+
+| Recovery | When | What it sends |
+| --- | --- | --- |
+| `retry` | Suno answered with an error, or the track was never sent. | A fresh key, the track as it reads now. |
+| `replay` | The call went out and nothing came back that names songs: a dropped connection, a timeout, the run stopped mid-call, or a success answer with no readable id. | The **same** key and the **same** arguments, so Suno answers the songs it made, or makes them once. |
+| `resume` | Suno named the clips, but waiting on them or filing them did not finish. | No create at all: audio-wait on the known ids, then audio-download if the run was approved for it. A take already filed is skipped by clip id. |
+| `remake` | Both clips settled in `error`. | A fresh key — a new generation, so only on a press for that track, never in *Retry all*. |
+
+A success answer whose JSON does not read still has its clip ids taken from
+the text ("This made 2 songs, one per id"), so a half-readable answer is
+resumed rather than replayed. A `409` is left with no recovery: something else
+is under that key, and the producer is told to look in the library.
+
+Recovery joins the album's last run (`RetrySunoAlbumTracks`) instead of
+starting a new one, because the keys and arguments live on it. A new run
+refuses a track whose last call is awaiting a replay. Runs are not kept past
+the process; what is kept is the clip record (`suno_track_clips`), so after a
+restart the dialog marks a track that Suno already made songs for and leaves
+it unticked.
+
 ## Importing songs from the library (read 2026-11-26, server `Suno 5fa774a`)
 
 The server now lists **61 tools**; the per-tool listing below is still the

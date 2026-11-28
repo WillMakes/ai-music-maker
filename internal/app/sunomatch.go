@@ -487,6 +487,41 @@ func (s *Store) recordSunoRunClips(trackID, runID string, clipIDs []string) erro
 	return nil
 }
 
+// GetSunoAlbumSongCounts is, for each track on the album, how many songs are
+// known to be its in Suno — made for it by a run, or linked to it by the
+// producer — whether or not any was filed. The album's Suno dialog reads it so
+// a track made in an earlier run, or in a run the window was closed on, is not
+// made a second time without the producer seeing that it was made once.
+func (a *App) GetSunoAlbumSongCounts(albumID string) (map[string]int, error) {
+	if a.store == nil {
+		return map[string]int{}, nil
+	}
+	return a.store.sunoSongsByTrack(albumID)
+}
+
+func (s *Store) sunoSongsByTrack(albumID string) (map[string]int, error) {
+	out := map[string]int{}
+	if s == nil || s.db == nil {
+		return out, nil
+	}
+	rows, err := s.db.Query(`SELECT c.track_id, COUNT(*) FROM suno_track_clips c
+		JOIN tracks t ON t.id = c.track_id
+		WHERE t.album_id = ? AND c.source IN ('run', 'linked') GROUP BY c.track_id`, albumID)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var n int
+		if err := rows.Scan(&id, &n); err != nil {
+			return out, err
+		}
+		out[id] = n
+	}
+	return out, rows.Err()
+}
+
 // setSunoTrackClip is the producer's answer. It does not overwrite a run's
 // record with a rejection — the run made that clip for that track, which no
 // answer about a title match changes.
