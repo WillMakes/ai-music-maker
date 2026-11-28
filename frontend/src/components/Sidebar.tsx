@@ -1,5 +1,6 @@
-import {useState} from 'react'
+import {useState, type ReactNode} from 'react'
 import {
+  ChevronRight,
   Download,
   ListMusic,
   Music4,
@@ -11,9 +12,11 @@ import logoMark from '../assets/logo-mark.png'
 import type {Route} from '../App'
 import {useLibrary} from '../library/LibraryProvider'
 import {usePlaylists} from '../playlists/PlaylistsProvider'
-import {SavePlaylist} from '../../wailsjs/go/app/App'
-import {app} from '../../wailsjs/go/models'
+import {useRecent} from '../library/RecentProvider'
+import {newPlaylist} from '../playlists/newPlaylist'
 import {toMessage} from '../lib/errors'
+import {RAIL_HANDFUL, recentArtists, recentPlaylists} from '../lib/recent'
+import {artistCovers} from './Artwork'
 import {SECTION_OF} from './../navigation'
 
 /**
@@ -26,10 +29,13 @@ import {SECTION_OF} from './../navigation'
  *
  * Two lists since #107: the artists, and the playlists directly beneath them
  * (#108). An artist is one row that opens the artist's page, which lists their
- * records — the albums nested under each artist doubled that page and pushed
- * the playlists down the rail. The artists take the room they need and scroll
- * when there are more than fit; the playlists take theirs up to just under half
- * the rail, so a hundred of either still leaves the other reachable.
+ * records.
+ *
+ * A handful of each, not all of them: the ones opened most lately, topped up
+ * from the ones changed most lately (lib/recent.ts), with "All artists" and
+ * "All playlists" under each for the rest. A rail that lists everything is a
+ * wall once the library has grown. Typing in the filter searches the whole
+ * library, not the handful — a name that is not on show must still be found.
  *
  * Not collapsible (#64): the rail earned its width by being the library, and
  * a tree squeezed to 56px was a column of truncated mysteries nobody used —
@@ -46,32 +52,28 @@ export function Sidebar({
 }) {
   const {tree} = useLibrary()
   const {playlists} = usePlaylists()
+  const {recent} = useRecent()
   const [query, setQuery] = useState('')
   const [error, setError] = useState('')
 
   // An album's name still finds its artist, now that the album has no row of
   // its own (#108): typing a record's name should lead to it, not to nothing.
   const needle = query.trim().toLowerCase()
-  const filtered = needle
+  const shownArtists = needle
     ? tree.filter(
         (artist) =>
           artist.name.toLowerCase().includes(needle) ||
           artist.albums.some((album) => album.name.toLowerCase().includes(needle)),
       )
-    : tree
+    : recentArtists(tree, recent).slice(0, RAIL_HANDFUL)
   const shownPlaylists = needle
     ? playlists.filter((playlist) => playlist.name.toLowerCase().includes(needle))
-    : playlists
+    : recentPlaylists(playlists, recent).slice(0, RAIL_HANDFUL)
 
-  // A new playlist opens straight away under a placeholder name, renamed in
-  // place on its page — the same pencil every record's title has (#79).
-  const newPlaylist = async () => {
+  const makePlaylist = async () => {
     setError('')
     try {
-      const made = await SavePlaylist(
-        app.SavedPlaylist.createFrom({name: 'New playlist', entries: []}),
-      )
-      onGo({view: 'playlist-details', playlistId: made.id})
+      onGo({view: 'playlist-details', playlistId: await newPlaylist()})
     } catch (err) {
       setError(toMessage(err))
     }
@@ -107,37 +109,34 @@ export function Sidebar({
 
       <div className="flex min-h-0 flex-1 flex-col">
         <section className="flex min-h-0 shrink flex-col" aria-label="Artists">
-          <div className="flex shrink-0 items-center gap-2 px-4 pb-1.5 pt-1">
-            <span className="flex-1 text-[11px] font-semibold uppercase tracking-wider text-fg-muted">
-              Artists
-            </span>
-            <button
-              className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-[11px] font-semibold text-accent hover:opacity-80"
-              type="button"
-              title="Create an artist"
-              onClick={() => onGo({view: 'artist-new'})}
-            >
-              <Plus size={11} aria-hidden />
-              Artist
-            </button>
-          </div>
-          <div className="flex min-h-0 flex-col gap-px overflow-y-auto px-2 pb-2">
-            {filtered.length === 0 && (
+          <SectionHead
+            label={needle ? 'Artists' : 'Recent artists'}
+            add="Artist"
+            addTitle="Create an artist"
+            onAdd={() => onGo({view: 'artist-new'})}
+          />
+          <div className="flex min-h-0 flex-col gap-px overflow-y-auto px-2">
+            {shownArtists.length === 0 && (
               <p className="px-2 py-1 text-xs text-fg-muted">
                 {needle ? 'No artist matches.' : 'No artists yet.'}
               </p>
             )}
-            {filtered.map((artist) => (
+            {shownArtists.map((artist) => (
               <TreeRow
                 key={artist.id}
-                icon={<Music4 size={14} className="shrink-0" aria-hidden />}
+                icon={
+                  <Thumb
+                    url={artistCovers(artist)[0] ?? ''}
+                    fallback={<Music4 size={14} aria-hidden />}
+                  />
+                }
                 label={artist.name}
                 badge={String(artist.albums.length)}
                 // Lit on one of the artist's records too, matched by the album
                 // ids as well as the route's artistId: an album route restored
-                // from an old build or opened off a bug report may not carry
-                // the artist (#41), and with no album rows (#108) this is the
-                // only row left to say where the producer is.
+                // from an old build may not carry the artist (#41), and with
+                // no album rows (#108) this is the only row left to say where
+                // the producer is.
                 active={
                   (current.view === 'artist-details' && current.artistId === artist.id) ||
                   (current.view === 'album-details' &&
@@ -148,27 +147,25 @@ export function Sidebar({
               />
             ))}
           </div>
+          <AllLink
+            label="All artists"
+            count={tree.length}
+            active={current.view === 'artists'}
+            onClick={() => onGo({view: 'artists'})}
+          />
         </section>
 
         <section
           className="flex max-h-[45%] min-h-0 shrink-0 flex-col border-t border-edge pt-1"
           aria-label="Playlists"
         >
-          <div className="flex shrink-0 items-center gap-2 px-4 pb-1.5 pt-1">
-            <span className="flex-1 text-[11px] font-semibold uppercase tracking-wider text-fg-muted">
-              Playlists
-            </span>
-            <button
-              className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-[11px] font-semibold text-accent hover:opacity-80"
-              type="button"
-              title="Create a playlist"
-              onClick={() => void newPlaylist()}
-            >
-              <Plus size={11} aria-hidden />
-              Playlist
-            </button>
-          </div>
-          <div className="flex min-h-0 flex-col gap-px overflow-y-auto px-2 pb-2">
+          <SectionHead
+            label={needle ? 'Playlists' : 'Recent playlists'}
+            add="Playlist"
+            addTitle="Create a playlist"
+            onAdd={() => void makePlaylist()}
+          />
+          <div className="flex min-h-0 flex-col gap-px overflow-y-auto px-2">
             {error && <p className="px-2 py-1 text-xs text-danger">{error}</p>}
             {shownPlaylists.length === 0 && (
               <p className="px-2 py-1 text-xs text-fg-muted">
@@ -178,7 +175,12 @@ export function Sidebar({
             {shownPlaylists.map((playlist) => (
               <TreeRow
                 key={playlist.id}
-                icon={<ListMusic size={14} className="shrink-0" aria-hidden />}
+                icon={
+                  <Thumb
+                    url={playlist.artworkUrls?.[0] ?? ''}
+                    fallback={<ListMusic size={14} aria-hidden />}
+                  />
+                }
                 label={playlist.name}
                 badge={playlist.trackCount > 0 ? String(playlist.trackCount) : ''}
                 active={
@@ -188,6 +190,12 @@ export function Sidebar({
               />
             ))}
           </div>
+          <AllLink
+            label="All playlists"
+            count={playlists.length}
+            active={current.view === 'playlists'}
+            onClick={() => onGo({view: 'playlists'})}
+          />
         </section>
       </div>
 
@@ -218,6 +226,81 @@ export function Sidebar({
   )
 }
 
+function SectionHead({
+  label,
+  add,
+  addTitle,
+  onAdd,
+}: {
+  label: string
+  add: string
+  addTitle: string
+  onAdd: () => void
+}) {
+  return (
+    <div className="flex shrink-0 items-center gap-2 px-4 pb-1.5 pt-1">
+      <span className="flex-1 text-[11px] font-semibold uppercase tracking-wider text-fg-muted">
+        {label}
+      </span>
+      <button
+        className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-[11px] font-semibold text-accent hover:opacity-80"
+        type="button"
+        title={addTitle}
+        onClick={onAdd}
+      >
+        <Plus size={11} aria-hidden />
+        {add}
+      </button>
+    </div>
+  )
+}
+
+/** "All artists 42 ›" under a short list: the way to the whole of it. */
+function AllLink({
+  label,
+  count,
+  active,
+  onClick,
+}: {
+  label: string
+  count: number
+  active: boolean
+  onClick: () => void
+}) {
+  return (
+    <div className="shrink-0 px-2 pb-2 pt-0.5">
+      <button
+        className={
+          'flex w-full items-center gap-2 rounded px-2 py-1 text-left text-xs font-medium transition-colors ' +
+          (active ? 'bg-active text-active-fg' : 'text-accent hover:bg-surface-hover')
+        }
+        type="button"
+        aria-current={active ? 'page' : undefined}
+        onClick={onClick}
+      >
+        <span className="flex-1">{label}</span>
+        <span className={'tabular-nums ' + (active ? '' : 'text-fg-muted')}>{count}</span>
+        <ChevronRight size={12} aria-hidden />
+      </button>
+    </div>
+  )
+}
+
+/** A row's picture: the record's cover at rail size, or its kind's icon. */
+function Thumb({url, fallback}: {url: string; fallback: ReactNode}) {
+  const [broken, setBroken] = useState(false)
+  if (!url || broken) return <>{fallback}</>
+  return (
+    <img
+      className="block size-5 rounded-sm object-cover"
+      src={url}
+      alt=""
+      loading="lazy"
+      onError={() => setBroken(true)}
+    />
+  )
+}
+
 function TreeRow({
   icon,
   label,
@@ -225,7 +308,7 @@ function TreeRow({
   active,
   onClick,
 }: {
-  icon: React.ReactNode
+  icon: ReactNode
   label: string
   badge: string
   active: boolean
@@ -243,7 +326,14 @@ function TreeRow({
       aria-current={active ? 'page' : undefined}
       onClick={onClick}
     >
-      <span className={active ? 'text-nav-icon' : 'text-fg-muted'}>{icon}</span>
+      <span
+        className={
+          'flex size-5 shrink-0 items-center justify-center ' +
+          (active ? 'text-nav-icon' : 'text-fg-muted')
+        }
+      >
+        {icon}
+      </span>
       <span className="min-w-0 flex-1 truncate">{label}</span>
       {badge && (
         <span
@@ -265,7 +355,7 @@ function FootRow({
   active,
   onClick,
 }: {
-  icon: React.ReactNode
+  icon: ReactNode
   label: string
   active: boolean
   onClick: () => void

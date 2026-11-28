@@ -14,6 +14,7 @@ export const SETTING_KEYS = {
   defaultTrackLength: 'default_track_length',
   musicVideoGap: 'music_video_gap',
   onboardingHelper: 'onboarding_helper',
+  recentLibrary: 'recent_library',
 } as const
 
 /**

@@ -24,6 +24,7 @@ export type ViewId =
   | 'artist-new'
   | 'artist-details'
   | 'album-details'
+  | 'playlists'
   | 'playlist-details'
   | 'suno-imports'
   | 'queue'
@@ -46,6 +47,7 @@ export const ROUTE_TITLES: Record<ViewId, string> = {
   'artist-new': 'Create an artist',
   'artist-details': 'Artist',
   'album-details': 'Album',
+  playlists: 'Playlists',
   'playlist-details': 'Playlist',
   'suno-imports': 'Suno imports',
   queue: 'Queue',
@@ -76,6 +78,7 @@ export const SECTION_OF: Record<ViewId, ViewId> = {
   'artist-details': 'artists',
   'album-details': 'artists',
   // A playlist is lit by its own row in the rail (#107), as an artist is.
+  playlists: 'playlists',
   'playlist-details': 'playlist-details',
   'suno-imports': 'suno-imports',
   // The player's pages belong to no rail section; Home is the least wrong
@@ -111,6 +114,9 @@ export interface NavEntry {
 export const PRIMARY_NAV: NavEntry[] = [
   {id: 'dashboard', label: 'Dashboard', icon: Home},
   {id: 'artists', label: 'Artists', icon: Music4},
+  // The full lists behind the rail's short ones: the rail shows the handful in
+  // use, and "All artists" / "All playlists" are where the rest are.
+  {id: 'playlists', label: 'Playlists', icon: ListMusic},
 ]
 
 /**

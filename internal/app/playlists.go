@@ -26,8 +26,13 @@ type SavedPlaylist struct {
 	Name       string          `json:"name"`
 	TrackCount int             `json:"trackCount"`
 	Entries    []PlaylistEntry `json:"entries"`
-	CreatedAt  string          `json:"createdAt"`
-	UpdatedAt  string          `json:"updatedAt"`
+	// ArtworkURLs are the covers of the first few distinct albums the
+	// playlist draws from, in playlist order — what the dashboard tiles a
+	// playlist with, so it shows the music in it rather than a stock icon.
+	// Filled by ListPlaylists only; empty when no track has an album cover.
+	ArtworkURLs []string `json:"artworkUrls"`
+	CreatedAt   string   `json:"createdAt"`
+	UpdatedAt   string   `json:"updatedAt"`
 }
 
 // PlaylistEntry is one track's place in a playlist. ID is the entry's own,
@@ -54,8 +59,30 @@ func (a *App) ListPlaylists() ([]SavedPlaylist, error) {
 	if a.store == nil {
 		return []SavedPlaylist{}, nil
 	}
-	return a.store.listPlaylists()
+	out, err := a.store.listPlaylists()
+	if err != nil {
+		return out, err
+	}
+	covers, err := a.store.playlistCovers(playlistCoverLimit)
+	if err != nil {
+		return out, err
+	}
+	// Addresses made here, after the covers' rows are closed: artworkURL reads
+	// the bridge token, and the store's single connection would wait on an
+	// open result set for ever (see LibraryTree).
+	for i := range out {
+		for _, file := range covers[out[i].ID] {
+			if u := a.artworkURL(file); u != "" {
+				out[i].ArtworkURLs = append(out[i].ArtworkURLs, u)
+			}
+		}
+	}
+	return out, nil
 }
+
+// playlistCoverLimit is how many covers a playlist tile can show: a 2×2
+// mosaic.
+const playlistCoverLimit = 4
 
 // GetPlaylist reads one playlist with its entries in order.
 func (a *App) GetPlaylist(id string) (SavedPlaylist, error) {
@@ -203,7 +230,7 @@ func (s *Store) listPlaylists() ([]SavedPlaylist, error) {
 	}
 	defer rows.Close()
 	for rows.Next() {
-		p := SavedPlaylist{Entries: []PlaylistEntry{}}
+		p := SavedPlaylist{Entries: []PlaylistEntry{}, ArtworkURLs: []string{}}
 		if err := rows.Scan(&p.ID, &p.Name, &p.CreatedAt, &p.UpdatedAt, &p.TrackCount); err != nil {
 			return out, err
 		}
@@ -212,11 +239,46 @@ func (s *Store) listPlaylists() ([]SavedPlaylist, error) {
 	return out, rows.Err()
 }
 
+// playlistCovers reports, for every playlist, the artwork files of the first
+// `limit` distinct albums with a cover, in playlist order. One query for the
+// whole list rather than one per playlist: the rail and the dashboard re-read
+// the list on every change scope.
+func (s *Store) playlistCovers(limit int) (map[string][]string, error) {
+	out := map[string][]string{}
+	if s == nil || s.db == nil {
+		return out, nil
+	}
+	rows, err := s.db.Query(`
+		SELECT pt.playlist_id, al.id, al.artwork_file
+		FROM playlist_tracks pt
+		JOIN tracks t ON t.id = pt.track_id
+		JOIN albums al ON al.id = t.album_id
+		WHERE al.artwork_file != ''
+		ORDER BY pt.playlist_id, pt.position, pt.at`)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	seen := map[string]bool{}
+	for rows.Next() {
+		var playlistID, albumID, file string
+		if err := rows.Scan(&playlistID, &albumID, &file); err != nil {
+			return out, err
+		}
+		if len(out[playlistID]) >= limit || seen[playlistID+"/"+albumID] {
+			continue
+		}
+		seen[playlistID+"/"+albumID] = true
+		out[playlistID] = append(out[playlistID], file)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) playlist(id string) (SavedPlaylist, error) {
 	if s == nil || s.db == nil {
-		return SavedPlaylist{Entries: []PlaylistEntry{}}, nil
+		return SavedPlaylist{Entries: []PlaylistEntry{}, ArtworkURLs: []string{}}, nil
 	}
-	p := SavedPlaylist{Entries: []PlaylistEntry{}}
+	p := SavedPlaylist{Entries: []PlaylistEntry{}, ArtworkURLs: []string{}}
 	err := s.db.QueryRow(
 		`SELECT id, name, created_at, updated_at FROM playlists WHERE id = ?`, id).
 		Scan(&p.ID, &p.Name, &p.CreatedAt, &p.UpdatedAt)

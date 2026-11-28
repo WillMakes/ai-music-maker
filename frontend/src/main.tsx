@@ -4,6 +4,7 @@ import App from './App'
 import {ArtistsProvider} from './artists/ArtistsProvider'
 import {LibraryProvider} from './library/LibraryProvider'
 import {PlaylistsProvider} from './playlists/PlaylistsProvider'
+import {RecentProvider} from './library/RecentProvider'
 import {PlayerProvider} from './player/PlayerProvider'
 import {EvolutionsProvider} from './evolutions/EvolutionsProvider'
 import {ArtworksProvider} from './artworks/ArtworksProvider'
@@ -36,19 +37,21 @@ createRoot(container).render(
         <ArtistsProvider>
           <LibraryProvider>
             <PlaylistsProvider>
-              <PlayerProvider>
-                {/* Above the shell so an evolution (#82), an artwork
-                    generation (#83) and a music-video render (#118) outlive
-                    the page that started them - the status bar and the album
-                    page both read them. */}
-                <EvolutionsProvider>
-                  <ArtworksProvider>
-                    <VideosProvider>
-                      <App />
-                    </VideosProvider>
-                  </ArtworksProvider>
-                </EvolutionsProvider>
-              </PlayerProvider>
+              <RecentProvider>
+                <PlayerProvider>
+                  {/* Above the shell so an evolution (#82), an artwork
+                      generation (#83) and a music-video render (#118) outlive
+                      the page that started them - the status bar and the album
+                      page both read them. */}
+                  <EvolutionsProvider>
+                    <ArtworksProvider>
+                      <VideosProvider>
+                        <App />
+                      </VideosProvider>
+                    </ArtworksProvider>
+                  </EvolutionsProvider>
+                </PlayerProvider>
+              </RecentProvider>
             </PlaylistsProvider>
           </LibraryProvider>
         </ArtistsProvider>

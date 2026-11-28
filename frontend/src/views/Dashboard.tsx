@@ -1,51 +1,88 @@
-import {useCallback, useEffect, useState} from 'react'
-import {Disc3, Download, FolderInput, ListPlus, Music4, Play, Sparkles} from 'lucide-react'
+import {useCallback, useEffect, useState, type ReactNode} from 'react'
+import {Download, FolderInput, ListMusic, ListPlus, Music4, Play, Plus, Sparkles} from 'lucide-react'
 import {ListSunoImports} from '../../wailsjs/go/app/App'
 import {usePlayer} from '../player/PlayerProvider'
 import {useLibrary} from '../library/LibraryProvider'
+import {usePlaylists} from '../playlists/PlaylistsProvider'
+import {useRecent} from '../library/RecentProvider'
+import {newPlaylist} from '../playlists/newPlaylist'
+import {AlbumCard, ArtistCard, PlaylistCard} from '../components/LibraryCards'
+import {recentArtists, recentPlaylists} from '../lib/recent'
 import {useDataChanged} from '../lib/dataChanged'
+import {toMessage} from '../lib/errors'
 import type {Route} from '../App'
 
+/** How many artists Home leads with before "All artists". */
+const HOME_ARTISTS = 4
+/** How many records to pick back up. */
+const HOME_ALBUMS = 5
+/** How many playlists Home shows before "All playlists". */
+const HOME_PLAYLISTS = 5
+
 /**
- * Home, as the redesign draws it (#34): a greeting, the records to pick back
- * up, and the workflow in one line with the way to start.
+ * Home as a library rather than a launcher.
  *
- * Deliberately short. What somebody wants on launch is the record they were
- * working on and the way to begin a new one — the library itself now lives in
- * the rail, so this page repeats none of it.
+ * Artists first, because the library is organised by them: each one a card
+ * with their records as covers underneath, most recently used first, so the
+ * way into an album is through the person who made it (and one click either
+ * way). Then the records touched last, as covers, for picking work back up;
+ * then the playlists, which are the other half of the rail. The ways to start
+ * something new — the interview, a Suno import — follow, because on most days
+ * somebody opening the app is coming back to the music, not beginning it.
+ *
+ * Real covers wherever the library has them; the lettered tile only where it
+ * has none (components/Artwork.tsx). Nothing here makes a picture up.
  */
 export function Dashboard({onGo}: {onGo: (route: Route) => void}) {
   const {tree} = useLibrary()
+  const {playlists} = usePlaylists()
+  const {recent} = useRecent()
   const player = usePlayer()
   const unassigned = useUnassignedImports()
+  const [error, setError] = useState('')
 
-  // The records to pick back up: every album, most recently touched first,
-  // four at most — a way back into work, not a second library.
+  const artists = recentArtists(tree, recent)
+  const albumCount = tree.reduce((total, artist) => total + artist.albums.length, 0)
+  const shownPlaylists = recentPlaylists(playlists, recent).slice(0, HOME_PLAYLISTS)
+
+  // The records to pick back up: every album, most recently touched first — a
+  // way back into work, not a second library.
   const resume = tree
     .flatMap((artist) =>
-      artist.albums.map((album) => ({
-        artistId: artist.id,
-        artistName: artist.name,
-        album,
-      })),
+      artist.albums.map((album) => ({artistId: artist.id, artistName: artist.name, album})),
     )
     .sort((a, b) => (b.album.updatedAt || '').localeCompare(a.album.updatedAt || ''))
-    .slice(0, 4)
+    .slice(0, HOME_ALBUMS)
+
+  const makePlaylist = async () => {
+    setError('')
+    try {
+      onGo({view: 'playlist-details', playlistId: await newPlaylist()})
+    } catch (err) {
+      setError(toMessage(err))
+    }
+  }
 
   return (
-    <div className="mx-auto flex max-w-4xl flex-col gap-6">
-      <header className="flex items-start gap-3">
-        <div className="flex-1">
-          <h1 className="text-xl font-semibold">{greeting()}.</h1>
+    <div className="mx-auto flex max-w-5xl flex-col gap-8">
+      <header className="flex flex-wrap items-end gap-3">
+        <div className="min-w-0 flex-1">
+          <h1 className="text-2xl font-semibold">{greeting()}.</h1>
           <p className="mt-1 text-sm text-fg-muted">
-            Plan the record, make it in Suno, keep what comes back.
+            {tree.length === 0
+              ? 'Plan the record, make it in Suno, keep what comes back.'
+              : [
+                  plural(tree.length, 'artist'),
+                  plural(albumCount, 'album'),
+                  plural(playlists.length, 'playlist'),
+                ].join(' · ')}
           </p>
         </div>
         {/* All the music in the system (#45), oldest artist to newest. */}
         {tree.length > 0 && (
-          <>
+          <div className="flex gap-2">
             <button
-              className="sm-button sm-button-quiet"
+              className="sm-button sm-button-primary"
               type="button"
               onClick={() => void player.play('all', '')}
             >
@@ -61,62 +98,11 @@ export function Dashboard({onGo}: {onGo: (route: Route) => void}) {
               <ListPlus size={15} />
               Queue
             </button>
-          </>
+          </div>
         )}
       </header>
 
-      {resume.length > 0 && (
-        <section className="space-y-2.5">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-fg-muted">
-            Pick up where you left off
-          </h2>
-          <div className="grid gap-2.5 sm:grid-cols-2">
-            {resume.map(({artistId, artistName, album}) => (
-              <button
-                key={album.id}
-                className="sm-panel flex items-center gap-3 p-3 text-left transition-colors hover:border-accent hover:bg-surface-hover"
-                type="button"
-                onClick={() => onGo({view: 'album-details', albumId: album.id, artistId})}
-              >
-                <span
-                  className="flex size-11 shrink-0 items-center justify-center rounded bg-tile text-fg-muted"
-                  aria-hidden="true"
-                >
-                  <Disc3 size={20} />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate font-semibold">{album.name}</span>
-                  <span className="mt-px block text-xs text-fg-muted">{artistName}</span>
-                  <span className="mt-1 block text-xs font-medium text-accent">
-                    {album.trackCount === 0
-                      ? 'Write the first track →'
-                      : album.trackCount + (album.trackCount === 1 ? ' track →' : ' tracks →')}
-                  </span>
-                </span>
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
-
-      <section className="flex items-center gap-3 rounded-lg bg-hero px-4 py-3 text-hero-fg">
-        <p className="flex-1 text-sm">
-          <strong>The workflow.</strong> Interview an artist → give them an album → write
-          tracks → make them in Suno → bring the files back.
-        </p>
-        <button
-          className="sm-button sm-button-primary shrink-0"
-          type="button"
-          onClick={() => onGo({view: 'artist-new'})}
-        >
-          <Sparkles size={15} />
-          Create an artist
-        </button>
-      </section>
-
-      <SunoImportCard unassigned={unassigned} onGo={onGo} />
-
-      {tree.length === 0 && (
+      {tree.length === 0 ? (
         <section className="sm-panel flex flex-col items-center gap-2 p-8 text-center">
           <Music4 size={22} className="text-fg-muted" aria-hidden />
           <p className="font-medium">The library is empty.</p>
@@ -125,10 +111,155 @@ export function Dashboard({onGo}: {onGo: (route: Route) => void}) {
             the base technical style every record inherits.
           </p>
         </section>
+      ) : (
+        <Shelf
+          title="Artists"
+          count={tree.length}
+          all={{label: 'All artists', onClick: () => onGo({view: 'artists'})}}
+        >
+          <div className="grid gap-4 md:grid-cols-2">
+            {artists.slice(0, HOME_ARTISTS).map((artist) => (
+              <ArtistCard
+                key={artist.id}
+                artist={artist}
+                onOpenArtist={(artistId) => onGo({view: 'artist-details', artistId})}
+                onOpenAlbum={(albumId, artistId) =>
+                  onGo({view: 'album-details', albumId, artistId})
+                }
+              />
+            ))}
+          </div>
+        </Shelf>
       )}
+
+      {resume.length > 0 && (
+        <Shelf title="Pick up where you left off">
+          <div className="grid grid-cols-3 gap-4 sm:grid-cols-4 lg:grid-cols-5">
+            {resume.map(({artistId, artistName, album}) => (
+              <AlbumCard
+                key={album.id}
+                album={album}
+                artistName={artistName}
+                onOpen={() => onGo({view: 'album-details', albumId: album.id, artistId})}
+              />
+            ))}
+          </div>
+        </Shelf>
+      )}
+
+      <Shelf
+        title="Playlists"
+        count={playlists.length}
+        all={
+          playlists.length > 0
+            ? {label: 'All playlists', onClick: () => onGo({view: 'playlists'})}
+            : undefined
+        }
+        action={
+          <button
+            className="sm-button sm-button-quiet"
+            type="button"
+            onClick={() => void makePlaylist()}
+          >
+            <Plus size={15} />
+            New playlist
+          </button>
+        }
+      >
+        {error && <p className="text-sm text-danger">{error}</p>}
+        {shownPlaylists.length === 0 ? (
+          <div className="sm-panel flex items-center gap-3 p-4">
+            <span
+              className="flex size-11 shrink-0 items-center justify-center rounded bg-tile text-fg-muted"
+              aria-hidden="true"
+            >
+              <ListMusic size={20} />
+            </span>
+            <p className="text-sm text-fg-muted">
+              No playlists yet. Make one here, or add a track, an album or a whole artist
+              from their page.
+            </p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-3 gap-4 sm:grid-cols-4 lg:grid-cols-5">
+            {shownPlaylists.map((playlist) => (
+              <PlaylistCard
+                key={playlist.id}
+                playlist={playlist}
+                onOpen={() => onGo({view: 'playlist-details', playlistId: playlist.id})}
+              />
+            ))}
+          </div>
+        )}
+      </Shelf>
+
+      <div className="flex flex-col gap-3">
+        <section className="flex items-center gap-3 rounded-lg bg-hero px-4 py-3 text-hero-fg">
+          <p className="flex-1 text-sm">
+            <strong>The workflow.</strong> Interview an artist → give them an album → write
+            tracks → make them in Suno → bring the files back.
+          </p>
+          <button
+            className="sm-button sm-button-primary shrink-0"
+            type="button"
+            onClick={() => onGo({view: 'artist-new'})}
+          >
+            <Sparkles size={15} />
+            Create an artist
+          </button>
+        </section>
+
+        <SunoImportCard unassigned={unassigned} onGo={onGo} />
+      </div>
     </div>
   )
 }
+
+/**
+ * One section of Home: a heading with its count, a way to the full list, and
+ * the cards. A section rather than a panel round the cards, so the covers sit
+ * on the page and the headings do the grouping.
+ */
+function Shelf({
+  title,
+  count,
+  all,
+  action,
+  children,
+}: {
+  title: string
+  count?: number
+  all?: {label: string; onClick: () => void}
+  action?: ReactNode
+  children: ReactNode
+}) {
+  return (
+    <section className="space-y-3" aria-label={title}>
+      <div className="flex items-center gap-3">
+        <h2 className="text-base font-semibold">
+          {title}
+          {count !== undefined && count > 0 && (
+            <span className="ml-2 text-sm font-normal text-fg-muted">{count}</span>
+          )}
+        </h2>
+        <span className="flex-1" />
+        {action}
+        {all && (
+          <button
+            className="text-sm font-medium text-accent hover:opacity-80"
+            type="button"
+            onClick={all.onClick}
+          >
+            {all.label} →
+          </button>
+        )}
+      </div>
+      {children}
+    </section>
+  )
+}
+
+const plural = (n: number, one: string) => `${n} ${n === 1 ? one : one + 's'}`
 
 /**
  * The second way in: songs already made in Suno. Beside the workflow rather

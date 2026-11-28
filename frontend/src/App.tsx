@@ -5,6 +5,7 @@ import {TopBar} from './components/TopBar'
 import {OnboardingHelper} from './onboarding/OnboardingHelper'
 import {useLibrary} from './library/LibraryProvider'
 import {usePlaylists} from './playlists/PlaylistsProvider'
+import {useRecent} from './library/RecentProvider'
 import {SETTING_KEYS, loadSetting, saveSetting} from './lib/settings'
 import {
   RETIRED_ROUTES,
@@ -26,6 +27,7 @@ import {PlayerBar} from './components/PlayerBar'
 import {Queue} from './views/Queue'
 import {NewArtist} from './views/NewArtist'
 import {PlaylistDetails} from './views/PlaylistDetails'
+import {Playlists} from './views/Playlists'
 import {Settings} from './views/Settings'
 import {SkillDetails} from './views/SkillDetails'
 import {Skills} from './views/Skills'
@@ -98,6 +100,7 @@ function buildCrumbs(
     case 'playlist-details':
       return [
         home,
+        {label: 'Playlists', route: {view: 'playlists'}},
         {label: playlists.find((one) => one.id === current.playlistId)?.name ?? 'Playlist'},
       ]
     case 'skill-details':
@@ -279,6 +282,24 @@ export default function App() {
     void saveSetting(SETTING_KEYS.lastRoute, JSON.stringify(current))
   }, [current])
 
+  // What the rail and Home lead with (lib/recent.ts): every artist or playlist
+  // opened, an album counting for its artist. An album route without its
+  // artist (restored from an old build) is matched through the tree.
+  const {touch} = useRecent()
+  useEffect(() => {
+    if (current.view === 'playlist-details' && current.playlistId) {
+      touch({kind: 'playlist', id: current.playlistId})
+      return
+    }
+    let artistId = current.view === 'artist-details' ? current.artistId : undefined
+    if (current.view === 'album-details') {
+      artistId =
+        current.artistId ??
+        tree.find((one) => one.albums.some((album) => album.id === current.albumId))?.id
+    }
+    if (artistId) touch({kind: 'artist', id: artistId})
+  }, [current, tree, touch])
+
   return (
     <div className="flex h-full flex-col">
     <div className="flex min-h-0 flex-1">
@@ -344,6 +365,10 @@ export default function App() {
                 onOpenArtist={(artistId) => go({view: 'artist-details', artistId})}
                 onDeleted={(artistId) => go({view: 'artist-details', artistId})}
               />
+            )}
+
+            {current.view === 'playlists' && (
+              <Playlists onOpen={(playlistId) => go({view: 'playlist-details', playlistId})} />
             )}
 
             {current.view === 'playlist-details' && current.playlistId && (

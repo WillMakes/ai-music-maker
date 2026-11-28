@@ -3,6 +3,7 @@ package app
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -165,5 +166,62 @@ func TestPlaylistsFollowTheLibrary(t *testing.T) {
 	}
 	if list, _ := app.ListPlaylists(); len(list) != 1 {
 		t.Errorf("list after delete = %+v", list)
+	}
+}
+
+// TestPlaylistListCarriesCovers is the dashboard's playlist tiles: the list
+// names the covers of the distinct albums a playlist draws from, in playlist
+// order, so the tile shows the music in it — and a playlist whose albums have
+// no cover carries an empty list, never null, for the fallback tile to draw.
+func TestPlaylistListCarriesCovers(t *testing.T) {
+	app := newTestApp(t)
+	album, tracks := playlistFixture(t, app)
+	bare, err := app.SaveAlbum(Album{ArtistID: album.ArtistID, Name: "No Cover Yet"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	loose, err := app.SaveTrack(Track{AlbumID: bare.ID, Name: "Loose"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.store.db.Exec(`UPDATE albums SET artwork_file = 'night.png' WHERE id = ?`, album.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	mixed, err := app.SavePlaylist(SavedPlaylist{Name: "Mixed"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Two tracks of the same covered album and one of the bare one: one cover.
+	for _, id := range []string{tracks[0].ID, loose.ID, tracks[1].ID} {
+		if _, err := app.AddToPlaylist(mixed.ID, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	plain, err := app.SavePlaylist(SavedPlaylist{Name: "Plain"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.AddToPlaylist(plain.ID, loose.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	list, err := app.ListPlaylists()
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]SavedPlaylist{}
+	for _, p := range list {
+		byName[p.Name] = p
+	}
+	got := byName["Mixed"].ArtworkURLs
+	if len(got) != 1 || !strings.Contains(got[0], "/artwork/night.png") {
+		t.Errorf("Mixed covers = %v, want the one album cover once", got)
+	}
+	if covers := byName["Plain"].ArtworkURLs; covers == nil || len(covers) != 0 {
+		t.Errorf("Plain covers = %#v, want an empty, non-nil list", covers)
+	}
+	if one, err := app.GetPlaylist(plain.ID); err != nil || one.ArtworkURLs == nil {
+		t.Errorf("GetPlaylist covers = %#v (%v), want a non-nil list", one.ArtworkURLs, err)
 	}
 }

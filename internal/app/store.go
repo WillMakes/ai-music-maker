@@ -49,6 +49,10 @@ const (
 	// "on" or "off". Unset is a fresh install, and the frontend decides it by
 	// whether any AI is connected yet. Written and read by the frontend alone.
 	keyOnboardingHelper = "onboarding_helper"
+	// keyRecentLibrary is the artists and playlists opened lately, newest
+	// first, as the frontend's JSON — what the rail's short lists and Home
+	// lead with. Written and read by the frontend alone.
+	keyRecentLibrary = "recent_library"
 )
 
 // Change scopes emitted on the "data:changed" event. A scope is either a
