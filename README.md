@@ -175,6 +175,17 @@ wails build
 
 ## First run
 
+On a fresh profile a setup guide opens: a welcome, an AI provider (Claude,
+ChatGPT or Antigravity, each with what it is for and how it connects), the
+optional YouTube channel connection for uploading rendered videos, the optional
+assistant connections, and a summary with where to start. Every step can be
+skipped, and everything in it is also in Settings. Antigravity is recommended,
+not required, if you want YouTube and YouTube Music links you paste as
+inspiration researched; that needs no YouTube connection. To see the guide
+again, turn on **Onboarding Helper** in **Settings → Preferences**.
+
+The same setup by hand:
+
 1. **Connect an AI.** Open **Settings → AI**. Pick a provider and either use
    its signed-in CLI or paste an API key. Keys are checked with the provider
    before they are saved. Star one as the default. Album artwork is generated
