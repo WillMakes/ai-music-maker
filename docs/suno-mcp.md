@@ -67,31 +67,48 @@ How the album run (`internal/app/sunomcp.go`) copes:
   audio-wait; downloading does not hold one. It starts at 3 tracks (6 songs).
   A refusal lowers it to what the others held then (at least 1); each track
   that settles raises it one step, back to 3.
-- **A refused track waits, it does not fail.** It shows *Waiting for room in
-  Suno* and goes again when one of this app's tracks settles, or after a pause
-  that doubles from 15 s to 2 min when the songs crowding the account are not
-  this app's. After 20 minutes it gives up, stops sending, and leaves the rest
-  to be retried. A refusal is never retried on the few-second rate-limit timer.
-- **A refusal takes a fresh idempotency key next time.** Nothing exists under
-  the refused one, and a fresh key keeps Suno from answering the next ask with
-  a refusal it may have kept against the old one.
+- **A refusal stops the run's sends; it is not waited out** (changed
+  2026-11-28 at the producer's request; the first version waited up to 20
+  minutes). The refused track and every create after it in the run are marked
+  `waiting` (*Not sent — Suno is full*) with recovery `retry` (a held-back
+  `replay` stays a `replay`), and the run ends
+  in state `waiting`, telling the producer to press Retry once the songs in
+  progress on suno.com finish. A `resume` (reading clips Suno already named)
+  still goes ahead, since it creates nothing and settling those songs is what
+  makes room. A refusal is never retried on the few-second rate-limit timer,
+  even when it arrives as a `429`.
+- **A refusal keeps the track's key.** Suno answers a key it made something
+  under with that thing, so a refusal means nothing exists under it, and the
+  retry sends the same key and the same arguments. A fresh key per retry was
+  the first version and was dropped: the moment a "refusal" is really an
+  answer that did not arrive, a fresh key is a second paid pair. (Not seen
+  live: whether Suno keeps a refusal against a key. If it did, a retry would
+  be refused again with nothing spent, and a new run — new keys — gets past
+  it.)
 
 ## Recovering a track (idempotency, 2026-11-28)
 
 audio-create's `idempotency_key` replays the original resource for the same key
 and parameters (held at least 24 hours), and answers `409` to the same key with
-different input. The run keys each track `<run id>:<track id>`, with `:<n>`
-added only after Suno has definitely made nothing under the last key, and keeps
-the exact arguments it sent under each key. A track that did not make it is
-given one of four recoveries (`SunoTrackRun.recovery`), from what is known of
-what Suno did:
+different input. The run keys each track `<run id>:<track id>` — one key per
+track per run, never changed — and keeps the exact arguments it first sent
+under it (`sunoRun.submissionFor`), so every later send of the track in the
+run is byte-for-byte the same call, whatever the producer has edited since. A
+track that did not make it is given one of three recoveries
+(`SunoTrackRun.recovery`), from what is known of what Suno did:
 
 | Recovery | When | What it sends |
 | --- | --- | --- |
-| `retry` | Suno answered with an error, or the track was never sent. | A fresh key, the track as it reads now. |
-| `replay` | The call went out and nothing came back that names songs: a dropped connection, a timeout, the run stopped mid-call, or a success answer with no readable id. | The **same** key and the **same** arguments, so Suno answers the songs it made, or makes them once. |
+| `retry` | Suno answered with an error (the account full, among others), or the track was never sent. | The same key and the arguments it was sent with; a track never sent goes as it reads now. |
+| `replay` | The call went out and nothing came back that names songs: a dropped connection, a timeout, the run stopped mid-call, or a success answer with no readable id. | The same key and the same arguments, so Suno answers the songs it made, or makes them once. |
 | `resume` | Suno named the clips, but waiting on them or filing them did not finish. | No create at all: audio-wait on the known ids, then audio-download if the run was approved for it. A take already filed is skipped by clip id. |
-| `remake` | Both clips settled in `error`. | A fresh key — a new generation, so only on a press for that track, never in *Retry all*. |
+
+There is no recovery that makes a second pair. A track whose two clips both
+settled in `error` has none: its error gives Suno's reason and says that
+making it again is a new run (the dialog marks it *songs in Suno already*).
+Once Suno has named a track's clips in a run, no create is sent for it again
+in that run whatever its recovery says (`sunoRun.knownClips`, checked by
+`RetrySunoAlbumTracks` and again by `sendSunoTrack`).
 
 A success answer whose JSON does not read still has its clip ids taken from
 the text ("This made 2 songs, one per id"), so a half-readable answer is
@@ -100,10 +117,17 @@ is under that key, and the producer is told to look in the library.
 
 Recovery joins the album's last run (`RetrySunoAlbumTracks`) instead of
 starting a new one, because the keys and arguments live on it. A new run
-refuses a track whose last call is awaiting a replay. Runs are not kept past
-the process; what is kept is the clip record (`suno_track_clips`), so after a
-restart the dialog marks a track that Suno already made songs for and leaves
-it unticked.
+refuses a track whose last call is awaiting a replay, or whose clips are
+awaiting a resume. Runs are not kept past the process; what is kept is the
+clip record (`suno_track_clips`), so after a restart the dialog marks a track
+that Suno already made songs for and leaves it unticked.
+
+**Presses that race.** Every track some run is working on is claimed in
+`sunoTracksInFlight` (process-wide, under `sunoRunsMu`) in the same critical
+section that sets its run going, and let go just before the run reports it
+has finished. Under that lock a retry also checks that each of its tracks
+still has a recovery, so a second press that read the run before the first
+press's retry went out is refused rather than sent again.
 
 ## Importing songs from the library (read 2026-11-26, server `Suno 5fa774a`)
 

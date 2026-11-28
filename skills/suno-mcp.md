@@ -31,9 +31,10 @@ no take yet and no songs already made for it in Suno):
    Suno lets an account have only so many songs in progress at once — songs
    being made on suno.com count too — and refuses more with
    `concurrency_limit_exceeded`. The run keeps about three tracks in progress
-   at a time, and a track Suno turns away for that waits (*Waiting for room in
-   Suno*) and goes again when songs finish. Nothing is made or spent by a
-   refusal.
+   at a time. If Suno turns a track away anyway, the run **stops sending**:
+   that track and every one after it show *Not sent — Suno is full*, and the
+   run says to press *Retry* once the songs in progress on suno.com finish.
+   It does not keep trying on its own. Nothing is made or spent by a refusal.
 3. **audio-wait** — all of a track's songs together, until each is complete or
    failed, twenty minutes each.
 4. **audio-download** — only if the producer ticked *File the takes into this
@@ -78,18 +79,23 @@ the end is where "avoid" usually sits.
 A track that did not make it shows how it can be picked up, and the button
 says what it costs:
 
-- **Send again** — Suno made nothing (it refused, or the track was never
-  sent), so it is sent fresh, as it reads now.
+- **Send again** — Suno made nothing (it refused, the account was full, or
+  the track was never sent). It is sent again exactly as it was sent before,
+  under the same request; a track never sent goes as it reads now. Lyrics
+  edited after a send are not picked up by it — make the track in a new run
+  for that.
 - **Recover** — the request went out and no answer came back, so Suno may have
   made the songs. It is asked again under the same request, which answers the
   songs if they exist and makes them once if not. It never makes a second pair.
 - **Check again** — Suno named the songs; only waiting on them or filing them
   did not finish. Nothing new is made.
-- **Make again** — both songs failed in Suno. Makes a new pair and spends
-  credits again.
 
-These work on the album's last run while the app stays open; after a restart,
-a track with songs in Suno already is marked so in the dialog.
+Every one of these is the track's one request in that run, so none can make
+a second pair of songs. A track whose two songs both failed in Suno has no
+button: it says why, and making it again means ticking it in a new run, which
+spends again. These work on the album's last run while the app stays open;
+after a restart, a track with songs in Suno already is marked so in the
+dialog.
 
 ## Writing for both paths
 

@@ -56,6 +56,20 @@ type fakeSuno struct {
 	listed string
 	// keys maps each idempotency key to the clips it made, as Suno replays them.
 	keys map[string][]string
+	// keyArgs is what each key was made with; the same key with other input
+	// is a 409, as Suno answers it.
+	keyArgs map[string]string
+	// full refuses every create that would make something once fullAfter
+	// creations exist, in Suno's words for an account with too many songs in
+	// progress. refused is each refused call's arguments.
+	full      bool
+	fullAfter int
+	refused   []map[string]any
+	// garble makes the next creates make their songs but answer without an
+	// id: an answer that went missing as far as the run can tell.
+	garble int
+	// waitFail makes the next audio-wait calls fail outright.
+	waitFail int
 }
 
 // sunoListingFake is fakeSuno with tools/list, as the real client has.
@@ -73,7 +87,8 @@ func (f sunoListingFake) ListTools(context.Context) ([]mcpclient.Tool, error) {
 }
 
 func newFakeSuno(t *testing.T) *fakeSuno {
-	f := &fakeSuno{credits: 100, downloads: 10, waits: map[string]int{}, schema: sunoCreateSchema, keys: map[string][]string{}}
+	f := &fakeSuno{credits: 100, downloads: 10, waits: map[string]int{}, schema: sunoCreateSchema,
+		keys: map[string][]string{}, keyArgs: map[string]string{}}
 	f.files = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "audio/mpeg")
 		fmt.Fprint(w, "ID3-not-really-an-mp3-"+r.URL.Path)
@@ -125,7 +140,18 @@ func (f *fakeSuno) CallTool(_ context.Context, name string, args any) (mcpclient
 		}
 		key, _ := in["idempotency_key"].(string)
 		ids, replay := f.keys[key]
+		sent, _ := json.Marshal(in)
+		if replay && f.keyArgs[key] != string(sent) {
+			return mcpclient.ToolResult{}, &mcpclient.ToolError{Tool: name,
+				Text: `409 {"error":"idempotency key reused with different input","code":"idempotency_conflict"}`}
+		}
+		if !replay && f.full && len(f.created) >= f.fullAfter {
+			f.refused = append(f.refused, in)
+			return mcpclient.ToolResult{}, &mcpclient.ToolError{Tool: name,
+				Text: `429 {"error":"too many songs in progress on your suno.com account, please retry later","code":"concurrency_limit_exceeded"}`}
+		}
 		if !replay {
+			f.keyArgs[key] = string(sent)
 			f.created = append(f.created, in)
 			// Two songs a call, as suno.com's Create makes: there is no
 			// count to ask for fewer since 2026-10-30.
@@ -136,8 +162,16 @@ func (f *fakeSuno) CallTool(_ context.Context, name string, args any) (mcpclient
 			f.keys[key] = ids
 			f.credits -= 10 * len(ids)
 		}
+		if f.garble > 0 {
+			f.garble--
+			return result(map[string]any{"status": "submitted"}), nil
+		}
 		return result(map[string]any{"id": ids[0], "clip_ids": ids, "status": "submitted"}), nil
 	case "audio-wait":
+		if f.waitFail > 0 {
+			f.waitFail--
+			return mcpclient.ToolResult{}, &mcpclient.ToolError{Tool: name, Text: `500 {"error":"internal error"}`}
+		}
 		ids, _ := in["ids"].([]string)
 		clips := []map[string]any{}
 		for _, id := range ids {

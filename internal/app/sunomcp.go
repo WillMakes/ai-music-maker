@@ -199,30 +199,37 @@ const (
 	sunoTrackInLibrary   = "in_library"
 	sunoTrackFailed      = "failed"
 	sunoTrackSkipped     = "skipped"
-	// sunoTrackWaiting is a track Suno turned away because the account had too
-	// many songs in progress; it is sent again once some of them finish.
+	// sunoTrackWaiting is a track that was not made because Suno's account had
+	// too many songs in progress: the one Suno turned away, and every track
+	// after it, which the run stopped sending. Nothing was made or spent for
+	// it; the producer retries it once the account's songs finish.
 	sunoTrackWaiting = "waiting"
 )
 
 // How a track that did not make it can be recovered. Which one is decided by
 // what is known of what Suno did, because the one thing a recovery must not
 // do is pay for a second pair of songs when the first pair exists.
+//
+// Every create a run sends for a track goes under the one key the track has in
+// that run (sunoRun.sunoKey) with the arguments it was first sent with, so
+// even a recovery chosen wrongly can only get back what that key already made.
+// There is deliberately no recovery that makes a second pair: songs that
+// failed on Suno's side are left with their reason, and making the track again
+// is a new run the producer chooses in the dialog, where it is marked as
+// having songs in Suno already.
 const (
-	// sunoRecoverRetry: Suno said no, or was never asked — nothing was made, so
-	// the track can be sent fresh, as it reads now.
+	// sunoRecoverRetry: Suno answered with a refusal, or was never asked —
+	// nothing was made. Sent again under the same key, with the arguments it
+	// was sent with before (or, never sent, as it reads now).
 	sunoRecoverRetry = "retry"
 	// sunoRecoverReplay: the call went out and no answer came back, so Suno may
 	// have made the songs. It is sent again with the same idempotency key and
 	// the same arguments, which Suno answers with the original songs if it made
-	// them and makes them if it did not. Never a fresh key.
+	// them and makes them if it did not.
 	sunoRecoverReplay = "replay"
 	// sunoRecoverResume: Suno named the songs; only waiting on them, or filing
 	// them, did not finish. Nothing is created — they are read again by id.
 	sunoRecoverResume = "resume"
-	// sunoRecoverRemake: Suno made the songs and both failed on its side. A new
-	// generation is the only way on, and it spends credits again, so it is a
-	// choice the producer makes knowing that.
-	sunoRecoverRemake = "remake"
 )
 
 // SunoClip is one song Suno made for a track.
@@ -279,31 +286,25 @@ type sunoRun struct {
 	mu     sync.Mutex
 	state  SunoAlbumRun
 	cancel context.CancelFunc
-	// sent is each track's last submission, by track id.
+	// sent is each track's submission, by track id: set the first time the
+	// track is sent and never replaced, so every later send of it in this run
+	// is the same call.
 	sent map[string]sunoSubmission
-	// generation counts the fresh keys a track has had in this run. The first
-	// is the run and the track, as it always was; a new one is taken only
-	// after Suno has definitely made nothing under the last (a refusal) or the
-	// producer asked for a remake of songs that failed.
-	generation map[string]int
+	// clips is the clip ids Suno named for each track in this run. Once a
+	// track has them, no create is sent for it again in this run whatever its
+	// recovery says — its songs are read back by id instead.
+	clips map[string][]string
 }
 
-// sunoKey is a track's idempotency key for its current generation.
+// sunoKey is a track's idempotency key in this run. It is the same for every
+// send of the track — a first send, a retry after a refusal, a replay after a
+// lost answer — so Suno can only ever make one pair under it. A fresh key per
+// retry was tried (2026-11-28) and dropped: it is a second paid creation the
+// moment a "refusal" turns out to have been an answer that did not arrive.
 func (r *sunoRun) sunoKey(trackID string) string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	key := r.state.ID + ":" + trackID
-	if n := r.generation[trackID]; n > 0 {
-		key += fmt.Sprintf(":%d", n)
-	}
-	return key
-}
-
-func (r *sunoRun) nextGeneration(trackID string) {
-	r.mu.Lock()
-	r.generation[trackID]++
-	delete(r.sent, trackID)
-	r.mu.Unlock()
+	return r.state.ID + ":" + trackID
 }
 
 func (r *sunoRun) submission(trackID string) (sunoSubmission, bool) {
@@ -313,10 +314,57 @@ func (r *sunoRun) submission(trackID string) (sunoSubmission, bool) {
 	return s, ok
 }
 
-func (r *sunoRun) remember(trackID string, s sunoSubmission) {
+// submissionFor is the track's submission, made from build the first time.
+func (r *sunoRun) submissionFor(trackID string, build func(key string) map[string]any) sunoSubmission {
+	key := r.sunoKey(trackID)
 	r.mu.Lock()
+	defer r.mu.Unlock()
+	if s, ok := r.sent[trackID]; ok {
+		return s
+	}
+	s := sunoSubmission{key: key, args: build(key)}
 	r.sent[trackID] = s
+	return s
+}
+
+func (r *sunoRun) knownClips(trackID string) []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string{}, r.clips[trackID]...)
+}
+
+func (r *sunoRun) rememberClips(trackID string, ids []string) {
+	r.mu.Lock()
+	r.clips[trackID] = append([]string{}, ids...)
 	r.mu.Unlock()
+}
+
+// sunoTracksInFlight is every track some run is working on now, across every
+// album in the process, guarded by sunoRunsMu. A track is claimed in the same
+// critical section that sets its run going and let go when its job ends, so
+// two presses — a double click, Retry beside Start, an agent beside the
+// window — cannot both send it.
+var sunoTracksInFlight = map[string]bool{}
+
+// claimSunoTracks claims the jobs' tracks, all or none. Held: sunoRunsMu.
+func claimSunoTracks(jobs []sunoJob) error {
+	for _, j := range jobs {
+		if sunoTracksInFlight[j.track.ID] {
+			return fmt.Errorf("%q is already being sent to Suno — wait for it to finish", j.track.Name)
+		}
+	}
+	for _, j := range jobs {
+		sunoTracksInFlight[j.track.ID] = true
+	}
+	return nil
+}
+
+func releaseSunoTracks(jobs []sunoJob) {
+	sunoRunsMu.Lock()
+	for _, j := range jobs {
+		delete(sunoTracksInFlight, j.track.ID)
+	}
+	sunoRunsMu.Unlock()
 }
 
 func newSunoRun(albumID string, opts SunoRunOptions, cancel context.CancelFunc) *sunoRun {
@@ -326,8 +374,8 @@ func newSunoRun(albumID string, opts SunoRunOptions, cancel context.CancelFunc) 
 			ID: newID("sunorun"), AlbumID: albumID, State: "running", StartedAt: nowStamp(),
 			Options: opts, Tracks: []SunoTrackRun{},
 		},
-		sent:       map[string]sunoSubmission{},
-		generation: map[string]int{},
+		sent:  map[string]sunoSubmission{},
+		clips: map[string][]string{},
 	}
 }
 
@@ -346,18 +394,16 @@ func newSunoRun(albumID string, opts SunoRunOptions, cancel context.CancelFunc) 
 // A track holds a place from just before its call until its songs settle
 // (complete or error), which is when Suno stops counting them. Downloading
 // does not hold one.
+//
+// The gate only keeps this app from crowding the account itself. When Suno
+// refuses anyway, the run stops sending (sendSunoTrack): the songs crowding
+// the account may be the producer's on suno.com, which nothing here can wait
+// out sensibly, and a run that loops on the refusal keeps the album "running"
+// for as long as someone else's songs take while looking as if it is working.
 // ---------------------------------------------------------------------------
 
 // sunoInFlightTracks is the starting guess, in tracks (two songs each).
 const sunoInFlightTracks = 3
-
-// sunoConcurrencyWait is how long one track is kept waiting for room before
-// the run gives up on it and leaves it to be retried.
-var sunoConcurrencyWait = 20 * time.Minute
-
-// sunoConcurrencyBackoff is the longest pause between asks when nothing this
-// app holds is about to finish — the room has to come from elsewhere.
-var sunoConcurrencyBackoff = 2 * time.Minute
 
 type sunoGate struct {
 	mu       sync.Mutex
@@ -404,10 +450,8 @@ func (g *sunoGate) release(settled bool) {
 
 // refused is Suno saying the account is full while the caller held a place.
 // The limit drops to the places the others hold — at least one, or nothing
-// would ever be sent again — and the caller's place is given back. It answers
-// a channel that is closed when a place is next freed, and whether any track
-// of this app's is in flight to free one.
-func (g *sunoGate) refused() (<-chan struct{}, bool) {
+// would ever be sent again — and the caller's place is given back.
+func (g *sunoGate) refused() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.inFlight--
@@ -416,10 +460,8 @@ func (g *sunoGate) refused() (<-chan struct{}, bool) {
 		log.Printf("aimusicmaker: Suno's account is full at %d tracks in flight here — sending at most %d at once", others+1, max(1, others))
 	}
 	g.limit = max(1, others)
-	// The caller's place is free; anyone already waiting may take it.
 	close(g.freed)
 	g.freed = make(chan struct{})
-	return g.freed, others > 0
 }
 
 var (
@@ -477,16 +519,15 @@ func (a *App) CancelSunoAlbumRun(albumID string) SunoAlbumRun {
 }
 
 // RetrySunoAlbumTracks picks up tracks the album's last run did not finish,
-// each the way its Recovery says: a refusal or an unsent track is sent fresh,
-// an unanswered call is replayed under its own key, songs Suno named are read
-// again by id, and songs that failed in Suno are made again. trackIDs empty is
-// every track that can be picked up without spending again on songs that
-// exist — a remake is only ever done for a track named here.
+// each the way its Recovery says: a refused, unsent or unanswered track is
+// sent again under its own key with the arguments it was sent with, and a
+// track whose songs Suno named has them read again by id — never a new
+// create. trackIDs empty is every track that has a recovery.
 //
-// It joins the last run rather than starting a new one: the replay keys and
-// the exact arguments they were sent with live on that run, and a new run's
-// keys would let Suno make a second pair of songs for a call that may have
-// made the first.
+// It joins the last run rather than starting a new one: the keys and the
+// exact arguments they were sent with live on that run, and a new run's keys
+// would let Suno make a second pair of songs for a call that may have made
+// the first.
 func (a *App) RetrySunoAlbumTracks(albumID string, trackIDs []string) (SunoAlbumRun, error) {
 	if a.store == nil {
 		return SunoAlbumRun{}, errNoStore
@@ -523,7 +564,7 @@ func (a *App) RetrySunoAlbumTracks(albumID string, trackIDs []string) (SunoAlbum
 		if len(named) > 0 && !named[tr.TrackID] {
 			continue
 		}
-		if tr.Recovery == "" || (len(named) == 0 && tr.Recovery == sunoRecoverRemake) {
+		if tr.Recovery == "" {
 			if len(named) > 0 {
 				return SunoAlbumRun{}, fmt.Errorf("%q has nothing to retry", tr.Name)
 			}
@@ -533,16 +574,20 @@ func (a *App) RetrySunoAlbumTracks(albumID string, trackIDs []string) (SunoAlbum
 		if !ok {
 			return SunoAlbumRun{}, fmt.Errorf("%q is no longer on this album", tr.Name)
 		}
-		fresh := tr.Recovery == sunoRecoverRetry || tr.Recovery == sunoRecoverRemake
-		if fresh && strings.TrimSpace(t.Prompt) == "" && strings.TrimSpace(t.Lyrics) == "" {
+		kind := tr.Recovery
+		// Songs Suno named are read back, whatever the recovery says: this is
+		// the last line between a wrong label and a second paid pair.
+		if len(run.knownClips(t.ID)) > 0 {
+			kind = sunoRecoverResume
+		}
+		_, sent := run.submission(t.ID)
+		switch {
+		case kind == sunoRecoverReplay && !sent:
+			return SunoAlbumRun{}, fmt.Errorf("%q's last call to Suno is not known any more — check your Suno library before making it again", t.Name)
+		case kind == sunoRecoverRetry && !sent && strings.TrimSpace(t.Prompt) == "" && strings.TrimSpace(t.Lyrics) == "":
 			return SunoAlbumRun{}, fmt.Errorf("%q has neither a style prompt nor lyrics — write one first", t.Name)
 		}
-		if tr.Recovery == sunoRecoverReplay {
-			if _, ok := run.submission(t.ID); !ok {
-				return SunoAlbumRun{}, fmt.Errorf("%q's last call to Suno is not known any more — check your Suno library before making it again", t.Name)
-			}
-		}
-		jobs = append(jobs, sunoJob{index: i, track: t, kind: tr.Recovery})
+		jobs = append(jobs, sunoJob{index: i, track: t, kind: kind})
 	}
 	if len(jobs) == 0 {
 		return SunoAlbumRun{}, errors.New("no track in the last run needs retrying")
@@ -558,29 +603,40 @@ func (a *App) RetrySunoAlbumTracks(albumID string, trackIDs []string) (SunoAlbum
 		return SunoAlbumRun{}, errors.New("this album's run changed — look again before retrying")
 	}
 	run.mu.Lock()
+	// A press that read the run before another press's retry went out — and
+	// finished — would otherwise pass every check above. A track that still
+	// needs recovering still says so; one that was recovered meanwhile says
+	// nothing, and the press is refused rather than sent again.
+	for _, j := range jobs {
+		if run.state.Tracks[j.index].Recovery == "" {
+			run.mu.Unlock()
+			sunoRunsMu.Unlock()
+			cancel()
+			return SunoAlbumRun{}, fmt.Errorf("%q was picked up already — look again before retrying", j.track.Name)
+		}
+	}
+	if err := claimSunoTracks(jobs); err != nil {
+		run.mu.Unlock()
+		sunoRunsMu.Unlock()
+		cancel()
+		return SunoAlbumRun{}, err
+	}
 	run.cancel = cancel
 	run.state.State, run.state.Error, run.state.FinishedAt = "running", "", ""
 	for _, j := range jobs {
 		tr := &run.state.Tracks[j.index]
 		tr.State, tr.Error, tr.Recovery = sunoTrackQueued, "", ""
-		if j.kind == sunoRecoverRemake {
-			// The failed pair stays in the library and in the clip record;
-			// the run shows the pair it is making now.
-			tr.Clips = []SunoClip{}
-		}
 	}
 	run.mu.Unlock()
 	sunoRunsMu.Unlock()
-	for _, j := range jobs {
-		if j.kind == sunoRecoverRetry || j.kind == sunoRecoverRemake {
-			run.nextGeneration(j.track.ID)
-		}
-	}
 	a.emit(sunoRunEvent, run.snapshot())
 	go func() {
 		defer run.cancel()
 		inputs := a.sunoToolInputs(ctx, client, "audio-create")
 		stop := a.makeSunoTracks(ctx, run, client, jobs, inputs)
+		// Let go before the run says it has finished, so a Retry pressed on
+		// that news is not refused as still in flight.
+		releaseSunoTracks(jobs)
 		a.finishSunoRun(ctx, run, client, stop)
 	}()
 	return run.snapshot(), nil
@@ -648,10 +704,19 @@ func (a *App) StartSunoAlbumRun(albumID string, opts SunoRunOptions) (SunoAlbumR
 		for _, t := range chosen {
 			want[t.ID] = true
 		}
+		// So is one whose songs Suno named but that did not finish: they
+		// exist, and only want reading back.
 		for _, tr := range last.Tracks {
-			if want[tr.TrackID] && tr.Recovery == sunoRecoverReplay {
+			if !want[tr.TrackID] {
+				continue
+			}
+			switch tr.Recovery {
+			case sunoRecoverReplay:
 				sunoRunsMu.Unlock()
 				return SunoAlbumRun{}, fmt.Errorf("%q may already have songs in Suno from the last run — use Recover on it instead of making it again", tr.Name)
+			case sunoRecoverResume:
+				sunoRunsMu.Unlock()
+				return SunoAlbumRun{}, fmt.Errorf("%q already has songs in Suno from the last run — use Check again on it to file them instead of making it again", tr.Name)
 			}
 		}
 	}
@@ -665,6 +730,11 @@ func (a *App) StartSunoAlbumRun(albumID string, opts SunoRunOptions) (SunoAlbumR
 			TrackID: t.ID, Name: t.Name, Position: t.Position, State: sunoTrackQueued, Clips: []SunoClip{},
 		})
 		jobs = append(jobs, sunoJob{index: i, track: t})
+	}
+	if err := claimSunoTracks(jobs); err != nil {
+		sunoRunsMu.Unlock()
+		cancel()
+		return SunoAlbumRun{}, err
 	}
 	sunoRuns[albumID] = run
 	sunoRunsMu.Unlock()
@@ -682,6 +752,7 @@ func (a *App) StartSunoAlbumRun(albumID string, opts SunoRunOptions) (SunoAlbumR
 		// What audio-create takes today, read once per run (it costs nothing).
 		inputs := a.sunoToolInputs(ctx, client, "audio-create")
 		stop := a.makeSunoTracks(ctx, run, client, jobs, inputs)
+		releaseSunoTracks(jobs)
 		a.finishSunoRun(ctx, run, client, stop)
 	}()
 	return run.snapshot(), nil
@@ -707,24 +778,21 @@ func (a *App) makeSunoTracks(ctx context.Context, run *sunoRun, client toolCalle
 		if stop == nil && ctx.Err() != nil {
 			stop = ctx.Err()
 		}
-		if stop != nil {
-			a.updateSunoTrack(run, j.index, func(tr *SunoTrackRun) {
-				switch j.kind {
-				case sunoRecoverResume:
-					tr.State, tr.Error, tr.Recovery = sunoTrackFailed, sunoStoppedText(stop, "before its songs were read again"), sunoRecoverResume
-				case sunoRecoverReplay:
-					tr.State, tr.Error, tr.Recovery = sunoTrackSkipped, "", sunoRecoverReplay
-				default:
-					tr.State, tr.Error, tr.Recovery = sunoTrackSkipped, "", sunoRecoverRetry
-				}
-			})
+		// A full account stops creates, not reads: songs Suno already named
+		// cost nothing more to read back, and settling them is what makes room.
+		blocked := stop != nil && !(errors.Is(stop, errSunoConcurrency) && j.kind == sunoRecoverResume)
+		if blocked {
+			a.updateSunoTrack(run, j.index, func(tr *SunoTrackRun) { markSunoNotSent(tr, j.kind, stop) })
 			continue
 		}
 
 		var ids []string
 		if j.kind == sunoRecoverResume {
-			for _, c := range run.snapshot().Tracks[j.index].Clips {
-				ids = append(ids, c.ID)
+			ids = run.knownClips(j.track.ID)
+			if len(ids) == 0 {
+				for _, c := range run.snapshot().Tracks[j.index].Clips {
+					ids = append(ids, c.ID)
+				}
 			}
 			a.updateSunoTrack(run, j.index, func(tr *SunoTrackRun) { tr.State = sunoTrackGenerating })
 			// Songs still generating count against the account like any other,
@@ -736,7 +804,7 @@ func (a *App) makeSunoTracks(ctx context.Context, run *sunoRun, client toolCalle
 				continue
 			}
 		} else {
-			sent, err := a.sendSunoTrack(ctx, run, client, j.index, j.track, inputs, j.kind == sunoRecoverReplay)
+			sent, err := a.sendSunoTrack(ctx, run, client, j.index, j.track, inputs, j.kind)
 			if err != nil {
 				if errors.Is(err, errSunoOutOfCredits) || errors.Is(err, errSunoSignIn) || errors.Is(err, errSunoConcurrency) {
 					stop = err
@@ -744,6 +812,7 @@ func (a *App) makeSunoTracks(ctx context.Context, run *sunoRun, client toolCalle
 				continue
 			}
 			ids = sent
+			run.rememberClips(j.track.ID, ids)
 			// Kept as soon as Suno names them, not only once a take is filed:
 			// a run without downloads, or one stopped before them, made songs
 			// that are this track's all the same, and the Suno browser — and
@@ -771,84 +840,87 @@ func (a *App) makeSunoTracks(ctx context.Context, run *sunoRun, client toolCalle
 	return stop
 }
 
-// sendSunoTrack sends one track once the account has room, and answers the
-// clip ids with the account place still held for them. An error has already
-// been written onto the track, with how it can be recovered.
-//
-// A concurrency refusal is not a failure of the track: Suno made nothing and
-// said to come back later, so the track waits — for one of this app's own
-// tracks to settle when there is one, or on a growing pause when the songs
-// crowding the account are not this app's — and goes again. Only after
-// sunoConcurrencyWait does it give up, and stop the run, since every track
-// after it would be turned away the same way.
-func (a *App) sendSunoTrack(ctx context.Context, run *sunoRun, client toolCaller, index int, t Track, inputs map[string]bool, replay bool) ([]string, error) {
-	opts := run.snapshot().Options
-	var waitingSince time.Time
-	pause := 15 * time.Second
-	for {
-		if err := sunoAccountGate.acquire(ctx); err != nil {
-			a.failSunoSend(run, index, err, replay)
-			return nil, err
-		}
-		a.updateSunoTrack(run, index, func(tr *SunoTrackRun) { tr.State, tr.Error = sunoTrackSubmitting, "" })
-		sub, ok := run.submission(t.ID)
-		if !replay || !ok {
-			key := run.sunoKey(t.ID)
-			args := sunoCreateArgs(t, opts, key)
-			keepDeclared("audio-create", args, inputs)
-			sub = sunoSubmission{key: key, args: args}
-			run.remember(t.ID, sub)
-		}
-		ids, err := a.submitSunoTrack(ctx, client, sub.args)
-		if err == nil {
-			return ids, nil
-		}
-		if !errors.Is(err, errSunoAccountBusy) {
-			sunoAccountGate.release(false)
-			a.failSunoSend(run, index, err, replay)
-			return nil, err
-		}
-
-		freed, ours := sunoAccountGate.refused()
-		// Refused outright, so nothing exists under this key. The next ask
-		// takes a fresh one rather than risk Suno answering it with the
-		// refusal it may have kept against this one. A replay refused this
-		// way had made nothing either — Suno answers a key it made songs
-		// under with those songs — so it goes on as a first send.
-		run.nextGeneration(t.ID)
-		replay = false
-		if waitingSince.IsZero() {
-			waitingSince = time.Now()
-		}
-		if time.Since(waitingSince) >= sunoConcurrencyWait {
-			a.updateSunoTrack(run, index, func(tr *SunoTrackRun) {
-				tr.State, tr.Error, tr.Recovery = sunoTrackFailed, errSunoConcurrency.Error(), sunoRecoverRetry
-			})
-			return nil, errSunoConcurrency
-		}
-		a.updateSunoTrack(run, index, func(tr *SunoTrackRun) {
-			tr.State = sunoTrackWaiting
-			tr.Error = "Suno has too many songs in progress on your account. Nothing was made or spent; this track goes again when some finish."
-		})
-		var wake <-chan struct{}
-		if ours {
-			wake = freed
-		}
-		select {
-		case <-ctx.Done():
-			a.failSunoSend(run, index, ctx.Err(), false)
-			return nil, ctx.Err()
-		case <-wake:
-		case <-time.After(pause):
-		}
-		pause = min(pause*2, sunoConcurrencyBackoff)
+// markSunoNotSent is a track the run stopped before sending, for stop. Its
+// recovery is the one it came in with — a replay is still a replay, since
+// nothing new is known of that call — or a retry for a first send.
+func markSunoNotSent(tr *SunoTrackRun, kind string, stop error) {
+	switch kind {
+	case sunoRecoverResume:
+		tr.State, tr.Error, tr.Recovery = sunoTrackFailed, sunoStoppedText(stop, "before its songs were read again"), sunoRecoverResume
+		return
+	case sunoRecoverReplay:
+		tr.Recovery = sunoRecoverReplay
+	default:
+		tr.Recovery = sunoRecoverRetry
 	}
+	tr.State, tr.Error = sunoTrackSkipped, ""
+	if errors.Is(stop, errSunoConcurrency) {
+		tr.State, tr.Error = sunoTrackWaiting, sunoNotSentText
+	}
+}
+
+// What a track reads when Suno's account is full: the one Suno turned away,
+// and the ones the run then held back.
+const (
+	sunoRefusedText = "Not made: Suno has too many songs in progress on your account. Nothing was made or spent — retry this track once your songs in progress on suno.com finish."
+	sunoNotSentText = "Not sent: Suno's account was full, so the run stopped sending. Nothing was made or spent — retry once your songs in progress on suno.com finish."
+)
+
+// sendSunoTrack sends one track once this app's share of the account has
+// room, and answers the clip ids with the account place still held for them.
+// An error has already been written onto the track, with how it can be
+// recovered.
+//
+// Every send of a track in a run is the same call: its one key and the
+// arguments it was first sent with (sunoRun.submissionFor). So a retry after
+// a refusal, a replay after a lost answer, and a second press racing the
+// first all reach Suno as one request, which it makes at most once. A track
+// whose songs Suno already named is not sent at all.
+//
+// A concurrency refusal (errSunoAccountBusy) is answered at once with
+// errSunoConcurrency, which stops the run: it is not a few-second rate limit,
+// the account is full until songs finish, and every track after this one
+// would be turned away the same way.
+func (a *App) sendSunoTrack(ctx context.Context, run *sunoRun, client toolCaller, index int, t Track, inputs map[string]bool, kind string) ([]string, error) {
+	if err := sunoAccountGate.acquire(ctx); err != nil {
+		a.failSunoSend(run, index, err, kind)
+		return nil, err
+	}
+	if ids := run.knownClips(t.ID); len(ids) > 0 {
+		// Reached only if a recovery was mislabelled: read, never remake.
+		log.Printf("aimusicmaker: %s already has songs from this run — reading them instead of creating again", t.Name)
+		return ids, nil
+	}
+	a.updateSunoTrack(run, index, func(tr *SunoTrackRun) { tr.State, tr.Error = sunoTrackSubmitting, "" })
+	opts := run.snapshot().Options
+	sub := run.submissionFor(t.ID, func(key string) map[string]any {
+		args := sunoCreateArgs(t, opts, key)
+		keepDeclared("audio-create", args, inputs)
+		return args
+	})
+	ids, err := a.submitSunoTrack(ctx, client, sub.args)
+	if err == nil {
+		return ids, nil
+	}
+	if errors.Is(err, errSunoAccountBusy) {
+		sunoAccountGate.refused()
+		// Suno answers a key it made songs under with those songs, so a
+		// refusal — of a first send or a replay alike — means nothing exists
+		// under this one. The same key and arguments are sent on retry.
+		a.updateSunoTrack(run, index, func(tr *SunoTrackRun) {
+			tr.State, tr.Error, tr.Recovery = sunoTrackWaiting, sunoRefusedText, sunoRecoverRetry
+		})
+		return nil, errSunoConcurrency
+	}
+	sunoAccountGate.release(false)
+	a.failSunoSend(run, index, err, kind)
+	return nil, err
 }
 
 // failSunoSend writes a send that did not go through onto the track: a call
 // that may have reached Suno is recovered by replaying it, one Suno refused or
-// never saw by sending it again.
-func (a *App) failSunoSend(run *sunoRun, index int, err error, replay bool) {
+// never saw by sending it again — under the same key either way.
+func (a *App) failSunoSend(run *sunoRun, index int, err error, kind string) {
 	var unanswered *sunoUnanswered
 	switch {
 	case errors.As(err, &unanswered):
@@ -863,16 +935,10 @@ func (a *App) failSunoSend(run *sunoRun, index int, err error, replay bool) {
 			tr.State, tr.Error, tr.Recovery = sunoTrackFailed, err.Error(), ""
 		})
 	// A bare cancellation is the producer stopping the run before this track
-	// went out — waiting for a place or for room on the account. (One that
-	// cut a call short is sunoUnanswered, above.)
+	// went out, while it waited for a place. (One that cut a call short is
+	// sunoUnanswered, above.)
 	case errors.Is(err, context.Canceled):
-		recovery := sunoRecoverRetry
-		if replay {
-			recovery = sunoRecoverReplay
-		}
-		a.updateSunoTrack(run, index, func(tr *SunoTrackRun) {
-			tr.State, tr.Error, tr.Recovery = sunoTrackSkipped, "", recovery
-		})
+		a.updateSunoTrack(run, index, func(tr *SunoTrackRun) { markSunoNotSent(tr, kind, err) })
 	default:
 		a.updateSunoTrack(run, index, func(tr *SunoTrackRun) {
 			tr.State, tr.Error, tr.Recovery = sunoTrackFailed, err.Error(), sunoRecoverRetry
@@ -880,15 +946,22 @@ func (a *App) failSunoSend(run *sunoRun, index int, err error, replay bool) {
 	}
 }
 
+// sunoRunWaiting is a run that stopped sending because Suno's account was
+// full; its waiting tracks are retried from the album once there is room.
+const sunoRunWaiting = "waiting"
+
 // finishSunoRun says how the run ended, with the account's balance after it.
 func (a *App) finishSunoRun(ctx context.Context, run *sunoRun, client toolCaller, stop error) {
 	after, _ := a.sunoAccount(context.Background(), client)
 	a.updateSunoRun(run, func(s *SunoAlbumRun) {
 		s.After, s.FinishedAt = after, nowStamp()
-		failed := 0
+		failed, waiting := 0, 0
 		for _, tr := range s.Tracks {
-			if tr.State == sunoTrackFailed || tr.State == sunoTrackSkipped {
+			switch tr.State {
+			case sunoTrackFailed, sunoTrackSkipped:
 				failed++
+			case sunoTrackWaiting:
+				waiting++
 			}
 		}
 		switch {
@@ -897,6 +970,11 @@ func (a *App) finishSunoRun(ctx context.Context, run *sunoRun, client toolCaller
 		case ctx.Err() != nil:
 			s.State = "cancelled"
 			s.Error = "Stopped. Songs already sent to Suno carry on there and land in your Suno library."
+		// Not a failure: Suno said come back later. The run ends rather than
+		// waiting, and says what is left and what to do.
+		case errors.Is(stop, errSunoConcurrency):
+			s.State = sunoRunWaiting
+			s.Error = fmt.Sprintf("%d of %d tracks were not sent. %s", waiting, len(s.Tracks), errSunoConcurrency.Error())
 		case stop != nil:
 			s.State, s.Error = "failed", stop.Error()
 		case failed == len(s.Tracks):
@@ -921,7 +999,7 @@ func sunoStoppedText(err error, what string) string {
 var (
 	errSunoOutOfCredits = errors.New("Suno is out of credits — top up on suno.com, then make the rest")
 	errSunoSignIn       = errors.New("Suno's sign-in has expired — authorize it again in Settings → MCP servers")
-	errSunoConcurrency  = errors.New("Suno still had too many songs in progress on your account after twenty minutes. Nothing more was sent — retry the rest once your songs on suno.com finish")
+	errSunoConcurrency  = errors.New("Suno has too many songs in progress on your account, so the run stopped sending. Nothing was made or spent for the waiting tracks — press Retry once your songs in progress on suno.com finish")
 	errSunoAccountBusy  = errors.New("Suno has too many songs in progress on your account — try again once some finish")
 	errSunoKeyConflict  = errors.New("Suno already holds a different request under this track's key — check your Suno library for its songs before making it again")
 )
@@ -1231,12 +1309,18 @@ func (a *App) finishSunoTrack(ctx context.Context, run *sunoRun, client toolCall
 		}
 	}
 	if len(good) == 0 {
-		msg := "Suno could not make this song"
+		// Suno made this track's pair and both failed on its side. Nothing here
+		// can recover them, and making another pair is a second spend on a
+		// track Suno already made songs for — so it is not offered as a
+		// recovery. The producer can choose it in a new run, where the dialog
+		// marks the track as having songs in Suno.
+		msg := "Suno made this track's songs but both failed on its side"
 		if len(failures) > 0 {
-			msg += ": " + strings.Join(failures, "; ")
+			msg += " (" + strings.Join(failures, "; ") + ")"
 		}
+		msg += ". Nothing more is sent for it; to try again, tick it in a new run — that is a new creation and spends credits."
 		a.updateSunoTrack(run, index, func(tr *SunoTrackRun) {
-			tr.State, tr.Error, tr.Recovery = sunoTrackFailed, msg, sunoRecoverRemake
+			tr.State, tr.Error, tr.Recovery = sunoTrackFailed, msg, ""
 		})
 		return
 	}
