@@ -304,9 +304,21 @@ func (e *Engine) watch(gen int, stop chan struct{}) {
 	}
 }
 
+// State is where the engine is now, the same answer a report carries — for
+// shutdown, which needs the position to the moment rather than the last tick.
+func (e *Engine) State() State {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.stateLocked()
+}
+
 // reportLocked sends the current state. Called with mu held; the end is
 // reported once, on the tick that noticed it.
 func (e *Engine) reportLocked() {
+	e.onState(e.stateLocked())
+}
+
+func (e *Engine) stateLocked() State {
 	s := State{Generation: e.gen, Loaded: e.player != nil}
 	if e.player != nil {
 		s.Playing = !e.paused && e.player.IsPlaying()
@@ -317,7 +329,7 @@ func (e *Engine) reportLocked() {
 			s.Error = err.Error()
 		}
 	}
-	e.onState(s)
+	return s
 }
 
 func (e *Engine) positionLocked() float64 {

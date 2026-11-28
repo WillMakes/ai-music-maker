@@ -91,6 +91,7 @@ func (a *App) PlayerLoad(fileID string) (PlayerLoaded, error) {
 	if err != nil {
 		return PlayerLoaded{}, err
 	}
+	a.session.speakerLoaded(fileID)
 	return PlayerLoaded{Generation: gen, Duration: duration}, nil
 }
 
@@ -104,4 +105,7 @@ func (a *App) PlayerPause() { a.engine().Pause() }
 func (a *App) PlayerSeek(seconds float64) error { return a.engine().Seek(seconds) }
 
 // PlayerStop unloads it — the queue was cleared.
-func (a *App) PlayerStop() { a.engine().Stop() }
+func (a *App) PlayerStop() {
+	a.engine().Stop()
+	a.session.speakerLoaded("")
+}

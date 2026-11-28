@@ -62,6 +62,10 @@ type App struct {
 	// nil until the first song. See nativeplayer.go.
 	speaker *playback.Engine
 
+	// session is the player's queue as the window last reported it, kept for
+	// the next launch (see playersession.go).
+	session playerSessionState
+
 	// nowPlaying is the player's last report (see nowplaying.go, #111).
 	nowPlaying nowPlayingState
 
@@ -133,6 +137,9 @@ func (a *App) shutdown(_ context.Context) {
 	// session anyway; this is for the window closing while the process
 	// lingers, which must not leave them held.
 	_ = a.SetMediaKeys(false)
+	// Before the speaker closes, which is what knows the position to the
+	// moment, and before the database does.
+	a.savePlayerSessionAtShutdown()
 	if a.speaker != nil {
 		a.speaker.Close()
 	}
