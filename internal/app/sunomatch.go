@@ -45,6 +45,8 @@ const (
 	sunoMatchInLibrary = "in_library" // already here; not offered for import
 	sunoMatchNew       = "new"        // nothing here is this song
 	sunoMatchReview    = "review"     // something here might be; the producer decides
+	// Set by the browser, not the match: Suno has no finished audio for it.
+	sunoMatchUnavailable = "unavailable"
 )
 
 // How an in-library song was matched, strongest first.

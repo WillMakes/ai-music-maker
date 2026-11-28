@@ -449,16 +449,24 @@ func (a *App) browseSuno(ctx context.Context, client toolCaller, q SunoBrowseQue
 		return SunoBrowsePage{}, a.sunoError(err)
 	}
 	var page struct {
-		Items      []sunoSongAnswer `json:"items"`
-		Clips      []sunoSongAnswer `json:"clips"`
-		NextCursor string           `json:"next_cursor"`
+		Items      *[]sunoSongAnswer `json:"items"`
+		Clips      *[]sunoSongAnswer `json:"clips"`
+		NextCursor string            `json:"next_cursor"`
 	}
 	if err := res.Decode(&page); err != nil {
 		return SunoBrowsePage{}, fmt.Errorf("Suno's %s answer could not be read: %w", tool, err)
 	}
-	items := page.Items
-	if len(items) == 0 {
-		items = page.Clips
+	// An answer with no song list at all is not an empty library: it is a
+	// shape this app does not know, and saying "no songs" would hide that.
+	if page.Items == nil && page.Clips == nil {
+		return SunoBrowsePage{}, fmt.Errorf("Suno's %s answer had no song list in it (neither items nor clips) — its shape may have changed; see docs/suno-mcp.md", tool)
+	}
+	var items []sunoSongAnswer
+	if page.Items != nil {
+		items = *page.Items
+	}
+	if len(items) == 0 && page.Clips != nil {
+		items = *page.Clips
 	}
 	out := SunoBrowsePage{Songs: []SunoSong{}, NextCursor: page.NextCursor, Tool: tool}
 	ids := []string{}
@@ -480,6 +488,22 @@ func (a *App) browseSuno(ctx context.Context, client toolCaller, q SunoBrowseQue
 			song.ImportID = imp.ID
 		}
 		song.Library = idx.match(id, song.Title, song.Style, song.Seconds)
+		// A song Suno has not finished, or could not make, has no audio to
+		// bring in; importing it would only fail. One already here stays
+		// marked as here.
+		if song.Library.State != sunoMatchInLibrary && c.Status != "" && c.Status != "complete" {
+			song.Library.State = sunoMatchUnavailable
+			song.Library.Candidates = []SunoMatchTrack{}
+			if c.Status == "error" {
+				song.Library.Note = "Suno could not make this song"
+				if e := c.errorText(); e != "" {
+					song.Library.Note += ": " + e
+				}
+				song.Library.Note += " — there is no audio to import."
+			} else {
+				song.Library.Note = fmt.Sprintf("Suno has not finished this song yet (it is %s) — it can be imported once it is.", c.Status)
+			}
+		}
 		out.Songs = append(out.Songs, song)
 	}
 	return out, nil

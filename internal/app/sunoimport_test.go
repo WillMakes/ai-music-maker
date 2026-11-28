@@ -53,8 +53,10 @@ type importFake struct {
 	order     []string
 	calls     []importCall
 	confirmed int
-	files     *httptest.Server
-	covers    *httptest.Server
+	// listAnswer, when set, is what the song listings answer instead.
+	listAnswer map[string]any
+	files      *httptest.Server
+	covers     *httptest.Server
 }
 
 func newImportFake(t *testing.T) *importFake {
@@ -146,6 +148,9 @@ func (f *importFake) CallTool(_ context.Context, name string, args any) (mcpclie
 		}
 		return result(map[string]any{"status": "ready", "url": f.files.URL + "/" + id + ".mp3"}), nil
 	case "library-list", "library-search", "playlists-list-clips":
+		if f.listAnswer != nil {
+			return result(f.listAnswer), nil
+		}
 		items := []map[string]any{}
 		for _, sid := range f.order {
 			item := map[string]any{}
@@ -689,5 +694,52 @@ func TestSunoAlbumRunLeavesImportedTracksAlone(t *testing.T) {
 	waitForRun(t, app, album.ID)
 	if len(suno.created) != 1 || suno.created[0]["title"] != "Written Here" {
 		t.Errorf("made %v, want only the track written here", suno.created)
+	}
+}
+
+// The producer saw two songs where Suno had hundreds: nothing in Suno's
+// answer may be lost to a shape this app does not read, and a song Suno has
+// not finished is marked, not offered.
+func TestSunoBrowseNeverReadsAnUnknownAnswerAsAnEmptyLibrary(t *testing.T) {
+	app := newTestApp(t)
+	suno := newImportFake(t)
+	withFakeSuno(t, suno)
+	suno.listAnswer = map[string]any{"songs": []map[string]any{{"id": clipA}}, "next_cursor": ""}
+	if page, err := app.BrowseSunoLibrary(SunoBrowseQuery{}); err == nil {
+		t.Fatalf("an answer with no song list read as %+v", page)
+	}
+	// A real empty library is still an empty page.
+	suno.listAnswer = map[string]any{"items": []map[string]any{}}
+	page, err := app.BrowseSunoLibrary(SunoBrowseQuery{})
+	if err != nil || len(page.Songs) != 0 || page.NextCursor != "" {
+		t.Fatalf("empty library = %+v, %v", page, err)
+	}
+}
+
+func TestSunoBrowseMarksSongsWithNoAudioYetUnavailable(t *testing.T) {
+	app := newTestApp(t)
+	suno := newImportFake(t)
+	withFakeSuno(t, suno)
+	suno.song(clipA, "Done", "style a", "")
+	suno.song(clipB, "Still Going", "style b", "")["status"] = "streaming"
+	broken := suno.song(clipC, "Broken", "style c", "")
+	broken["status"], broken["error"] = "error", map[string]any{"message": "moderation"}
+
+	page, err := app.BrowseSunoLibrary(SunoBrowseQuery{})
+	if err != nil || len(page.Songs) != 3 {
+		t.Fatalf("page = %+v, %v", page, err)
+	}
+	got := map[string]SunoLibraryMatch{}
+	for _, s := range page.Songs {
+		got[s.ClipID] = s.Library
+	}
+	if got[clipA].State != sunoMatchNew {
+		t.Errorf("finished song = %+v", got[clipA])
+	}
+	if got[clipB].State != sunoMatchUnavailable || !strings.Contains(got[clipB].Note, "streaming") {
+		t.Errorf("unfinished song = %+v", got[clipB])
+	}
+	if got[clipC].State != sunoMatchUnavailable || !strings.Contains(got[clipC].Note, "could not make") {
+		t.Errorf("failed song = %+v", got[clipC])
 	}
 }
