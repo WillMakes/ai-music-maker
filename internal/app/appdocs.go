@@ -60,7 +60,10 @@ gives back.
              It names the tracks rather than copying them, so a renamed song or
              a new chosen take shows through. Listed in the sidebar under the
              artists; tracks go in from the "Add to a playlist" button beside a
-             track's play button.
+             track's play button, and a whole album or artist from the "Add to
+             playlist" button beside its page's Play and Queue — every track in
+             playing order, with songs already in the playlist left where they
+             are.
 
 The artist's base style and the album's own are joined when a track prompt is
 written, in that order, rather than copied together when the album is saved. So

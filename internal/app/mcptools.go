@@ -900,7 +900,8 @@ func libraryTools() []mcpTool {
 		{
 			name: "save_playlist",
 			description: "Create a playlist, or rename one. Omit id to create; a name is required. " +
-				"Tracks are added and removed with add_to_playlist and remove_from_playlist.",
+				"Tracks are added and removed with add_to_playlist and remove_from_playlist; a whole " +
+				"album or artist with add_collection_to_playlist or new_playlist_from_collection.",
 			binding: "SavePlaylist",
 			schema: object(map[string]any{
 				"id":   text("the playlist id; omit to create"),
@@ -933,6 +934,44 @@ func libraryTools() []mcpTool {
 				TrackID    string `json:"trackId"`
 			}) map[string]any {
 				return answer(app.AddToPlaylist(in.PlaylistID, in.TrackID))
+			}),
+		},
+		{
+			name: "add_collection_to_playlist",
+			description: "Put every track of an album (in running order) or an artist (albums oldest " +
+				"first) at the end of an existing playlist. Tracks already in it stay where they are. " +
+				"Returns the playlist with how many were added and how many were already there; an " +
+				"album or artist with no tracks is an error.",
+			binding: "AddCollectionToPlaylist",
+			schema: object(map[string]any{
+				"playlistId": text("the playlist id"),
+				"kind":       oneOf("what to add", "album", "artist"),
+				"id":         text("the album or artist id"),
+			}, "playlistId", "kind", "id"),
+			run: with(func(app *App, in struct {
+				PlaylistID string `json:"playlistId"`
+				Kind       string `json:"kind"`
+				ID         string `json:"id"`
+			}) map[string]any {
+				return answer(app.AddCollectionToPlaylist(in.PlaylistID, in.Kind, in.ID))
+			}),
+		},
+		{
+			name: "new_playlist_from_collection",
+			description: "Make a new playlist holding every track of an album or an artist, in playing " +
+				"order. Nothing is made when the album or artist has no tracks.",
+			binding: "NewPlaylistFromCollection",
+			schema: object(map[string]any{
+				"name": text("the new playlist's name"),
+				"kind": oneOf("what to add", "album", "artist"),
+				"id":   text("the album or artist id"),
+			}, "name", "kind", "id"),
+			run: with(func(app *App, in struct {
+				Name string `json:"name"`
+				Kind string `json:"kind"`
+				ID   string `json:"id"`
+			}) map[string]any {
+				return answer(app.NewPlaylistFromCollection(in.Name, in.Kind, in.ID))
 			}),
 		},
 		{
