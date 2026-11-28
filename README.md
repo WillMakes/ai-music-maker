@@ -119,7 +119,7 @@ the patch of the latest `v*` tag, and attaches a `manifest.json` and
 
 **Updating.** An installed release checks for a newer one at launch and every
 few hours. When there is one, an **Update Available** button appears in the top
-bar beside Report a bug: it shows the release notes, downloads the file for
+bar: it shows the release notes, downloads the file for
 your platform to your Downloads folder, checks it against the release's
 checksum, and opens it. On Windows that runs the installer, which updates the
 installed copy in place. **Settings → About** checks on demand. The repository
@@ -374,12 +374,13 @@ Bugs and ideas go on the
 are welcome. Please run the three checks under [Development](#development)
 first.
 
-The bug button in the app's top bar files a GitHub issue. It needs a GitHub
-credential from `GITHUB_TOKEN`, `GH_TOKEN` or `gh auth login`, and AIMusicMaker
-stores none of them. Reports go to the repository shown in **Settings → Bug
-reports**. It is set automatically the first time AIMusicMaker runs from its own
-source checkout. To send reports to your own fork instead, change it there or
-run:
+The window has no bug button: bugs found while using AIMusicMaker are filed and
+worked through Site Maker Pro's task and report workflow. The agent-facing queue
+is still here for assistants and scripts (`aimusicmaker bugs ...` and the MCP
+tools). It files GitHub issues with a credential from `GITHUB_TOKEN`, `GH_TOKEN`
+or `gh auth login`, and AIMusicMaker stores none of them. The repository is set
+automatically the first time AIMusicMaker runs from its own source checkout; to
+send reports to your own fork instead, run:
 
 ```bash
 aimusicmaker bugs repo your-name/ai-music-maker

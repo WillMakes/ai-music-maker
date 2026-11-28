@@ -2,7 +2,6 @@ import {useCallback, useEffect, useRef, useState, type ReactNode} from 'react'
 import {
   AlertTriangle,
   Clapperboard,
-  Bug,
   Chrome,
   Image as ImageIcon,
   Loader2,
@@ -21,9 +20,7 @@ import {useArtists} from '../artists/ArtistsProvider'
 import {useArtworks} from '../artworks/ArtworksProvider'
 import {useVideos} from '../videos/VideosProvider'
 import {useEvolutions} from '../evolutions/EvolutionsProvider'
-import {summarise, useBugs} from '../bugs/BugsProvider'
 import {useDataChanged} from '../lib/dataChanged'
-import {formatElapsed} from '../lib/format'
 import type {ViewId} from '../navigation'
 
 /**
@@ -50,7 +47,6 @@ export function StatusBar({
   onOpenAlbum: (albumId: string, artistId: string) => void
 }) {
   const {artists} = useArtists()
-  const {reports} = useBugs()
   const {evolutions, dismiss} = useEvolutions()
   const {artworks, dismiss: dismissArtwork} = useArtworks()
   const {videos, dismiss: dismissVideo} = useVideos()
@@ -86,27 +82,6 @@ export function StatusBar({
   useEffect(loadConnections, [loadConnections])
   useDataChanged(['ai_services'], loadConnections)
 
-  // The one being worked, of however many are open. Oldest claim first: the
-  // queue is worked in order, so on the rare occasion two are claimed at once
-  // the older one has been going longest and is the one worth watching.
-  const working = reports
-    .filter((report) => report.checkedOut)
-    .sort((a, b) => (a.updatedAt ?? '').localeCompare(b.updatedAt ?? ''))[0]
-
-  // The clock on that segment, ticked rather than left where it was drawn. A
-  // duration is the one thing here that goes stale while nothing happens, and
-  // "2m" that stays 2m for half an hour reads as work that has stopped.
-  //
-  // Every half minute, and only while there is something to time: this bar is
-  // mounted for the life of the app, and a timer under an idle queue is a render
-  // a minute for nothing.
-  const [, tick] = useState(0)
-  useEffect(() => {
-    if (!working) return
-    const timer = setInterval(() => tick((n) => n + 1), 30000)
-    return () => clearInterval(timer)
-  }, [working])
-
   // The transient messages, as one list (#137). Each kind keeps its own words
   // and destination; what changes is that the bar shows only the oldest, with
   // how many wait behind it.
@@ -116,9 +91,7 @@ export function StatusBar({
   //  - music-video renders (#118) and uploads (#122, #124), with how far each
   //    has got, since they are minutes long;
   //  - evolutions (#82): running walks back to the source, ready opens the
-  //    successor and retires, failed walks back to where the retry is;
-  //  - the report being worked: what the queue is *doing*, named and timed,
-  //    because which report and how long are the reasons to look.
+  //    successor and retires, failed walks back to where the retry is.
   const notices: Notice[] = [
     ...artworks.map((job): Notice => ({
       key: 'artwork:' + job.albumId,
@@ -204,19 +177,6 @@ export function StatusBar({
       },
       retire: () => dismiss(evolution.albumId),
     })),
-    ...(working
-      ? [
-          {
-            key: 'bug:' + working.id,
-            state: 'running' as const,
-            // A spinner rather than a gear: at twelve pixels the one thing this
-            // has to say is that something is happening.
-            icon: <Loader2 size={12} className="animate-spin" />,
-            label: `${summarise(working.description, 60)} · ${formatElapsed(working.updatedAt)}`,
-            open: () => onNavigate('settings-bugs'),
-          },
-        ]
-      : []),
   ]
 
   const connected = services.filter((service) => service.connected)
@@ -279,26 +239,12 @@ export function StatusBar({
         />
       )}
 
-      {/* Pushed right: the queue is the one segment whose best news is saying
-          nothing at all. */}
+      {/* Pushed right, where the transient messages have always sat. No
+          bug-report segment: reports are worked through Site Maker Pro's own
+          task and report workflow, not an app-local queue. */}
       <span className="ml-auto flex items-center gap-4">
         {/* One message at a time, oldest first (#137). */}
         <Notices notices={notices} />
-
-        <Segment
-          icon={<Bug size={12} />}
-          label={
-            reports.length === 0
-              ? 'No open reports'
-              : `${reports.length} open report${reports.length === 1 ? '' : 's'}`
-          }
-          // The one segment whose good news is the empty case, so the colours
-          // read the other way round: quiet green for nothing open, warn for a
-          // queue with something in it.
-          tone={reports.length === 0 ? 'ok' : 'warn'}
-          align="right"
-          onClick={() => onNavigate('settings-bugs')}
-        />
       </span>
     </footer>
   )

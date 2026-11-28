@@ -2,9 +2,7 @@ import {useCallback, useEffect, useRef, useState} from 'react'
 import {Sidebar} from './components/Sidebar'
 import {StatusBar} from './components/StatusBar'
 import {TopBar} from './components/TopBar'
-import {ReportBugModal} from './bugs/ReportBugModal'
 import {OnboardingHelper} from './onboarding/OnboardingHelper'
-import {useBugs} from './bugs/BugsProvider'
 import {useLibrary} from './library/LibraryProvider'
 import {usePlaylists} from './playlists/PlaylistsProvider'
 import {SETTING_KEYS, loadSetting, saveSetting} from './lib/settings'
@@ -168,8 +166,6 @@ function readLastRoute(raw: string | null): Route | null {
  * which an array and an index give.
  */
 export default function App() {
-  const {counts} = useBugs()
-
   // The stack and the position in it are one piece of state, not two. Split
   // across separate useStates, a push has to update both from the same starting
   // point — and the second updater would read the first one's stale closure, so
@@ -178,7 +174,6 @@ export default function App() {
     stack: [HOME],
     index: 0,
   })
-  const [reporting, setReporting] = useState(false)
   const [onboarding, setOnboarding] = useState(false)
 
   // The setup guide (#127), decided once at launch. "on" and "off" are the
@@ -284,15 +279,6 @@ export default function App() {
     void saveSetting(SETTING_KEYS.lastRoute, JSON.stringify(current))
   }, [current])
 
-  // What the bug button records: the view, and the record the page was showing.
-  const subject = current.trackId
-    ? {kind: 'track', id: current.trackId}
-    : current.albumId
-      ? {kind: 'album', id: current.albumId}
-      : current.artistId
-        ? {kind: 'artist', id: current.artistId}
-        : {kind: '', id: ''}
-
   return (
     <div className="flex h-full flex-col">
     <div className="flex min-h-0 flex-1">
@@ -304,10 +290,8 @@ export default function App() {
           onCrumb={go}
           canBack={canBack}
           canForward={canForward}
-          openBugs={counts.open}
           onBack={back}
           onForward={forward}
-          onReportBug={() => setReporting(true)}
         />
 
         <main className="min-h-0 flex-1 overflow-y-auto">
@@ -416,14 +400,6 @@ export default function App() {
 
       {onboarding && <OnboardingHelper onClose={() => setOnboarding(false)} />}
 
-      {reporting && (
-        <ReportBugModal
-          route={current.view}
-          subjectKind={subject.kind}
-          subjectId={subject.id}
-          onClose={() => setReporting(false)}
-        />
-      )}
     </div>
 
     {/* Anchored to the bottom of the application (#45), under the sidebar

@@ -1,10 +1,14 @@
-import {ArrowLeft, ArrowRight, Bug} from 'lucide-react'
+import {ArrowLeft, ArrowRight} from 'lucide-react'
 import type {Route} from '../App'
 import {UpdateButton} from '../updates/UpdateButton'
 
 /**
- * The bar above the content: where you are, where you have been, a newer
- * release when there is one, and the bug button.
+ * The bar above the content: where you are, where you have been, and a newer
+ * release when there is one.
+ *
+ * No bug button: reports are filed and worked through Site Maker Pro's own
+ * task and report workflow, so a second, app-local way in would split one
+ * queue across two places.
  *
  * Back and forward are here rather than in the rail because they are about the
  * history stack, which is what a title bar owns in every application that has
@@ -15,21 +19,16 @@ export function TopBar({
   onCrumb,
   canBack,
   canForward,
-  openBugs,
   onBack,
   onForward,
-  onReportBug,
 }: {
   /** The trail down to here (#34); the last step is the page itself. */
   crumbs: {label: string; route?: Route}[]
   onCrumb: (route: Route) => void
   canBack: boolean
   canForward: boolean
-  /** How many reports are open, for the badge. */
-  openBugs: number
   onBack: () => void
   onForward: () => void
-  onReportBug: () => void
 }) {
   return (
     <header className="flex shrink-0 items-center gap-2 border-b border-edge px-4 py-2.5">
@@ -70,26 +69,6 @@ export function TopBar({
       </nav>
 
       <UpdateButton />
-
-      <button
-        className="sm-button sm-button-quiet relative"
-        type="button"
-        onClick={onReportBug}
-        title="Report a bug"
-      >
-        <Bug size={15} />
-        <span>Report a bug</span>
-        {openBugs > 0 && (
-          <span
-            className="ml-0.5 rounded-full bg-danger px-1.5 py-0.5 text-[11px] font-semibold leading-none text-bg"
-            // The count is announced as what it is: a bare number beside a bug
-            // icon is read as a version, an id, or nothing at all.
-            aria-label={openBugs + ' open reports'}
-          >
-            {openBugs}
-          </span>
-        )}
-      </button>
     </header>
   )
 }

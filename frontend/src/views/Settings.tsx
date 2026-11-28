@@ -5,7 +5,6 @@ import {SETTINGS_TABS, type ViewId} from '../navigation'
 import {AIAssistants} from '../settings/AIAssistants'
 import {AIServices} from '../settings/AIServices'
 import {AboutPanel} from '../settings/AboutPanel'
-import {BugsPanel} from '../settings/BugsPanel'
 import {ExtensionPanel} from '../settings/ExtensionPanel'
 import {LibraryPanel} from '../settings/LibraryPanel'
 import {MCPServersPanel} from '../settings/MCPServersPanel'
@@ -225,8 +224,6 @@ function sectionsOf(view: ViewId, onOpenService: (serviceId: string) => void): G
         ? [{id: 'extension', label: 'Chrome extension', node: <ExtensionPanel />}]
         : view === 'settings-mcp'
           ? [{id: 'mcp-servers', label: 'MCP servers', node: <MCPServersPanel />}]
-          : view === 'settings-bugs'
-          ? [{id: 'bugs', label: 'Bug reports', node: <BugsPanel />}]
           : view === 'settings-youtube'
             ? [{id: 'youtube', label: 'YouTube', node: <YouTubePanel />}]
             : view === 'settings-preferences'

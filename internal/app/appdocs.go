@@ -143,8 +143,6 @@ the ones made afterwards.
                 and reset; you can write your own.
     Extension   exports the Chrome extension with this app's bridge token in
                 it, and says where to point "Load unpacked".
-    Bug reports the open queue, what has been fixed, and the repository reports
-                are filed on, which can be changed there.
     About       what is running, and where it came from.
 
 `)
@@ -183,9 +181,10 @@ off the source when the frontend is built, for writing documentation from.
 
 	b.WriteString(`## The bug queue
 
-Reports are filed from the bug button in the top bar. A report is a GitHub issue
-on this repository, and it gets a counterpart in Jax, which is where the queue is
-watched from. Work one with:
+The window has no bug button: the producer files bugs through Site Maker Pro's
+task and report workflow. This queue is for agents and scripts. A report is a
+GitHub issue on this repository, and it gets a counterpart in Jax, which is
+where the queue is watched from. Work one with:
 
     aimusicmaker bugs list         open reports, oldest first
     aimusicmaker bugs claim <id>   claim it before starting
