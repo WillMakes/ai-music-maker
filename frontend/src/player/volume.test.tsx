@@ -12,6 +12,8 @@ const bindings = vi.hoisted(() => ({
   PlayerPause: vi.fn(),
   PlayerSeek: vi.fn(),
   PlayerStop: vi.fn(),
+  PlayerSession: vi.fn(),
+  ReportPlayerSession: vi.fn(),
 }))
 vi.mock('../../wailsjs/go/app/App', () => bindings)
 vi.mock('../../wailsjs/runtime/runtime', () => ({EventsOn: () => () => {}}))
@@ -78,6 +80,8 @@ beforeEach(() => {
   bindings.PlayerPause.mockResolvedValue(undefined)
   bindings.PlayerSeek.mockResolvedValue(undefined)
   bindings.PlayerStop.mockResolvedValue(undefined)
+  bindings.PlayerSession.mockResolvedValue({queue: [], index: 0, positionSeconds: 0, durationSeconds: 0})
+  bindings.ReportPlayerSession.mockResolvedValue(undefined)
 })
 afterEach(() => {
   cleanup()

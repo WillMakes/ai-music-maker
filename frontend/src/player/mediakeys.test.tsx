@@ -12,6 +12,8 @@ const bindings = vi.hoisted(() => ({
   PlayerPause: vi.fn(),
   PlayerSeek: vi.fn(),
   PlayerStop: vi.fn(),
+  PlayerSession: vi.fn(),
+  ReportPlayerSession: vi.fn(),
 }))
 // The backend's events, by name: a test sends "player:media-key" the way the
 // app does when a key or an OS media button is pressed.
@@ -79,6 +81,8 @@ beforeEach(() => {
   bindings.PlayerPause.mockResolvedValue(undefined)
   bindings.PlayerSeek.mockResolvedValue(undefined)
   bindings.PlayerStop.mockResolvedValue(undefined)
+  bindings.PlayerSession.mockResolvedValue({queue: [], index: 0, positionSeconds: 0, durationSeconds: 0})
+  bindings.ReportPlayerSession.mockResolvedValue(undefined)
 })
 afterEach(() => {
   cleanup()

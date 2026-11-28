@@ -35,6 +35,12 @@ export class NativeAudio extends EventTarget {
   private time = 0
   private length = 0
   private stopped = true
+  /**
+   * A take named but not opened yet — the song a restored session left off
+   * in, and where in it. It is opened on the first play: opening it on launch
+   * would hold the audio device for an app that may never play a note.
+   */
+  private cued: {fileId: string; position: number} | null = null
   paused = true
 
   constructor() {
@@ -50,6 +56,13 @@ export class NativeAudio extends EventTarget {
     // Said at once, the way an element does, so the bar does not jump back
     // until the engine catches up.
     this.time = seconds
+    if (this.cued) {
+      // Nothing open to seek in: the place is where the first play starts.
+      this.cued.position = seconds
+      this.emit('timeupdate')
+      this.emit('seeked')
+      return
+    }
     void this.loading.then(() =>
       PlayerSeek(seconds)
         .then(() => this.emit('seeked'))
@@ -63,6 +76,7 @@ export class NativeAudio extends EventTarget {
 
   /** Loads a take, paused at its start — what setting src did. */
   load(fileId: string): Promise<void> {
+    this.cued = null
     this.paused = true
     this.time = 0
     this.length = 0
@@ -78,7 +92,43 @@ export class NativeAudio extends EventTarget {
     return this.loading
   }
 
+  /**
+   * Names a take to start at position on the first play, without opening it —
+   * what an element with preload="none" and a currentTime does. length is
+   * what the bar shows until the take is open and says for itself.
+   */
+  cue(fileId: string, position: number, length: number) {
+    this.cued = {fileId, position}
+    this.paused = true
+    this.stopped = false
+    this.time = position
+    this.length = length
+    if (length > 0) this.emit('loadedmetadata')
+    this.emit('timeupdate')
+  }
+
   play(): Promise<void> {
+    const cued = this.cued
+    if (cued) {
+      void this.load(cued.fileId)
+      // A place past the end of the take as it is now — replaced since, or
+      // saved as it finished — is no place to resume; it starts from the top
+      // rather than at an end that would skip straight to the next song.
+      this.loading = this.loading.then(() => {
+        if (!(cued.position > 0 && cued.position < this.length)) {
+          // Said now, or the bar shows the cued place until the first tick.
+          this.emit('timeupdate')
+          return
+        }
+        return PlayerSeek(cued.position).then(
+          () => {
+            this.time = cued.position
+            this.emit('timeupdate')
+          },
+          () => {},
+        )
+      })
+    }
     this.paused = false
     return this.loading.then(() =>
       PlayerPlay().then(() => {
@@ -95,6 +145,7 @@ export class NativeAudio extends EventTarget {
 
   /** Unloads — what removing src did when the queue emptied. */
   stop() {
+    this.cued = null
     this.paused = true
     this.stopped = true
     this.time = 0

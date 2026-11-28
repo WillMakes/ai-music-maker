@@ -8,10 +8,12 @@ import {
   useState,
 } from 'react'
 import {
+  PlayerSession,
   PlayerSetVolume,
   PlayerVolume,
   Playlist,
   ReportNowPlaying,
+  ReportPlayerSession,
   SetMediaKeys,
 } from '../../wailsjs/go/app/App'
 import {app} from '../../wailsjs/go/models'
@@ -100,6 +102,42 @@ export function PlayerProvider({children}: {children: React.ReactNode}) {
 
   const current = queue[index]
 
+  // The session the app was closed on, restored once on launch: the queue as
+  // it was, the song it was on, cued — not playing — at the place it was left.
+  // Sound starting by itself when the app opens is not what anybody asked for;
+  // Play carries on from exactly there. restoreRef tells the load effect
+  // below that this entry is to be cued rather than started.
+  const restoreRef = useRef<{fileId: string; position: number; duration: number} | null>(null)
+  // Nothing is reported until the saved session has been read: the empty
+  // queue of a player just mounted would otherwise be reported first and
+  // forget the session it is about to restore.
+  const [sessionRead, setSessionRead] = useState(false)
+  useEffect(() => {
+    let live = true
+    PlayerSession()
+      .then((s) => {
+        // A song pressed while the session was still on its way wins.
+        if (!live || queueRef.current.length > 0 || !s?.queue?.length) return
+        const at = Math.min(Math.max(s.index, 0), s.queue.length - 1)
+        restoreRef.current = {
+          fileId: s.queue[at].fileId,
+          position: s.positionSeconds,
+          duration: s.durationSeconds,
+        }
+        setQueue(s.queue)
+        setIndex(at)
+        setRepeat(s.repeat)
+        setShuffle(s.shuffle)
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (live) setSessionRead(true)
+      })
+    return () => {
+      live = false
+    }
+  }, [])
+
   // Load and start whenever the queue entry changes.
   useEffect(() => {
     const el = audio()
@@ -108,6 +146,12 @@ export function PlayerProvider({children}: {children: React.ReactNode}) {
       setPlaying(false)
       setPosition(0)
       setDuration(0)
+      return
+    }
+    const restore = restoreRef.current
+    restoreRef.current = null
+    if (restore?.fileId === current.fileId) {
+      el.cue(current.fileId, restore.position, restore.duration)
       return
     }
     void el.load(current.fileId)
@@ -352,6 +396,34 @@ export function PlayerProvider({children}: {children: React.ReactNode}) {
     el.addEventListener('seeked', reportNowPlaying)
     return () => el.removeEventListener('seeked', reportNowPlaying)
   }, [reportNowPlaying])
+
+  // Keep the session for the next launch: the queue, the song it is on,
+  // shuffle and repeat, and the place — on the same changes as above, since
+  // at close the app takes the place from the speaker itself, to the moment.
+  const sessionRef = useRef({queue, index, repeat, shuffle, sessionRead})
+  sessionRef.current = {queue, index, repeat, shuffle, sessionRead}
+  const reportSession = useCallback(() => {
+    const s = sessionRef.current
+    if (!s.sessionRead) return
+    const el = audio()
+    const on = s.queue.length > 0
+    ReportPlayerSession(
+      app.PlayerSessionReport.createFrom({
+        queue: s.queue.map((t) => ({trackId: t.trackId, fileId: t.fileId})),
+        index: s.index,
+        positionSeconds: on ? el.currentTime : 0,
+        durationSeconds: on && Number.isFinite(el.duration) ? el.duration : 0,
+        repeat: s.repeat,
+        shuffle: s.shuffle,
+      }),
+    ).catch(() => {})
+  }, [])
+  useEffect(reportSession, [queue, index, repeat, shuffle, playing, duration, sessionRead, reportSession])
+  useEffect(() => {
+    const el = audio()
+    el.addEventListener('seeked', reportSession)
+    return () => el.removeEventListener('seeked', reportSession)
+  }, [reportSession])
 
   // The keyboard's media keys (#101) and the OS media controls. WebView2
   // under Wails never passed the keys to the webview, so the backend holds
