@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"aimusicmaker/internal/platform"
 	"aimusicmaker/internal/playback"
 
 	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
@@ -37,15 +38,25 @@ type App struct {
 	emitMu sync.Mutex
 
 	// releaseMediaKeys gives the keyboard's media keys back to the system; nil
-	// while the player is not holding them (see mediakeys.go). mediaKeysMu
-	// guards it, the player's calls and shutdown being able to cross.
+	// while the player is not holding them (see mediakeys.go). mediaKeysErr is
+	// the last try's word on a key another program holds, "" when it got them
+	// all. mediaSession is the app's entry in the OS media controls, nil when
+	// it has none, and mediaSessionErr why the last try to join failed.
+	// mediaKeysMu guards all four, the player's calls and shutdown being able
+	// to cross.
 	mediaKeysMu      sync.Mutex
 	releaseMediaKeys func()
-	// When Play/Pause was last pressed, for hearing a double press (#113).
-	// Its own lock: a press arrives on the hotkey thread, which releasing the
-	// keys waits on while holding mediaKeysMu.
-	mediaPressMu  sync.Mutex
-	lastPlayPause time.Time
+	mediaKeysErr     string
+	mediaSession     platform.MediaSession
+	mediaSessionErr  string
+	// When Play/Pause was last pressed, for hearing a double press (#113), and
+	// the last key and when, for dropping a press that arrives twice. Their own
+	// lock: a press arrives on the hotkey thread, which releasing the keys
+	// waits on while holding mediaKeysMu.
+	mediaPressMu   sync.Mutex
+	lastPlayPause  time.Time
+	lastMediaKey   platform.MediaKey
+	lastMediaKeyAt time.Time
 
 	// speaker plays the window's player's takes from this process (#125);
 	// nil until the first song. See nativeplayer.go.
@@ -118,8 +129,9 @@ func (a *App) shutdown(_ context.Context) {
 	if a.cancel != nil {
 		a.cancel()
 	}
-	// The process exiting would release the media keys anyway; this is for the
-	// window closing while the process lingers, which must not leave them held.
+	// The process exiting would release the media keys and drop the OS media
+	// session anyway; this is for the window closing while the process
+	// lingers, which must not leave them held.
 	_ = a.SetMediaKeys(false)
 	if a.speaker != nil {
 		a.speaker.Close()

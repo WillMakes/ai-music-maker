@@ -353,21 +353,37 @@ export function PlayerProvider({children}: {children: React.ReactNode}) {
     return () => el.removeEventListener('seeked', reportNowPlaying)
   }, [reportNowPlaying])
 
-  // The keyboard's media keys (#101). WebView2 under Wails never passed them
-  // to the webview, so the backend holds them itself and sends each press
-  // back as an event — and holds them only while there is a queue, since a
-  // held key is taken from every other program on the machine.
-  const hasQueue = queue.length > 0
+  // The keyboard's media keys (#101) and the OS media controls. WebView2
+  // under Wails never passed the keys to the webview, so the backend holds
+  // them itself and sends each press back as an event. They are held for as
+  // long as the window is open, so the app's player comes before every other
+  // one, and asked for again whenever the window comes back to the front — a
+  // key another program held when the window opened is picked up once it is
+  // let go. With nothing queued a press does nothing.
   useEffect(() => {
-    SetMediaKeys(hasQueue).catch((err) => setError(toMessage(err)))
-  }, [hasQueue])
+    const take = () => {
+      SetMediaKeys(true).catch((err) => setError(toMessage(err)))
+    }
+    take()
+    window.addEventListener('focus', take)
+    return () => {
+      window.removeEventListener('focus', take)
+      SetMediaKeys(false).catch(() => {})
+    }
+  }, [])
   useEffect(
     () =>
       EventsOn('player:media-key', (key: string) => {
+        if (queueRef.current.length === 0) return
+        const el = audio()
         if (key === 'playpause') toggle()
+        // The OS controls say which they mean; a Play while playing is not
+        // a pause.
+        else if (key === 'play') {
+          if (el.paused) toggle()
+        } else if (key === 'pause' || key === 'stop') el.pause()
         else if (key === 'next') next()
         else if (key === 'previous') previous()
-        else if (key === 'stop') audio().pause()
       }),
     [toggle, next, previous],
   )

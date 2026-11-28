@@ -105,10 +105,13 @@ func (a *App) ReportNowPlaying(report NowPlayingReport) {
 		}
 	}
 	a.nowPlaying.mu.Lock()
-	defer a.nowPlaying.mu.Unlock()
 	a.nowPlaying.report = report
 	a.nowPlaying.at = nowPlayingClock()
 	a.nowPlaying.artwork = artwork
+	a.nowPlaying.mu.Unlock()
+
+	// The OS media controls show the same thing (see SetMediaKeys).
+	a.updateMediaSession()
 }
 
 // NowPlaying answers what this process's player is doing.
