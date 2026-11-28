@@ -382,6 +382,11 @@ export function AlbumDetails({
               <ListPlus size={15} />
               Queue
             </button>
+            {/* The whole record into a playlist, the way a track's row adds one song. */}
+            <AddToPlaylistMenu
+              collection={{kind: 'album', id: albumId, name: album.name, trackCount: tracks.length}}
+              align="right"
+            />
             {/* The finished thing, where it is seen (#143): once the video is
                 on YouTube, watching it there is the page's main action. */}
             {album.videoYouTubeUrl && (

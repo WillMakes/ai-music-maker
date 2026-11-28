@@ -45,11 +45,13 @@ export function PageHeader({
   return (
     <header
       className={
-        'relative' + (backdrop ? ' overflow-hidden rounded-xl border border-edge p-4' : '')
+        'relative' + (backdrop ? ' rounded-xl border border-edge p-4' : '')
       }
     >
+      {/* The backdrop clips itself rather than the header clipping everything:
+          a menu opened from the actions (Add to playlist) has to hang below. */}
       {backdrop && (
-        <div className="absolute inset-0" aria-hidden="true">
+        <div className="absolute inset-0 overflow-hidden rounded-xl" aria-hidden="true">
           {backdrop}
         </div>
       )}

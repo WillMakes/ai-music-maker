@@ -34,6 +34,7 @@ import {useDataChanged} from '../lib/dataChanged'
 import {toMessage} from '../lib/errors'
 import {attachmentPathsByName, isImagePath} from '../lib/files'
 import {usePlayer} from '../player/PlayerProvider'
+import {AddToPlaylistMenu} from '../playlists/AddToPlaylistMenu'
 
 /**
  * One artist: who they are, what they sound like, what they were listening to,
@@ -218,6 +219,16 @@ export function ArtistDetails({
               <ListPlus size={15} />
               Queue
             </button>
+            {/* The whole discography into a playlist, albums oldest first. */}
+            <AddToPlaylistMenu
+              collection={{
+                kind: 'artist',
+                id: artistId,
+                name: artist.name,
+                trackCount: albums.reduce((n, album) => n + album.trackCount, 0),
+              }}
+              align="right"
+            />
             {/* The discography's numbers at a glance (#43): albums, tracks,
                 and how many are actually made - a take imported, not just
                 written down. */}
