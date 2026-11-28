@@ -133,7 +133,9 @@ export function Dashboard({onGo}: {onGo: (route: Route) => void}) {
           count={tree.length}
           all={{label: 'All artists', onClick: () => onGo({view: 'artists'})}}
         >
-          <div className="grid gap-4 md:grid-cols-2">
+          {/* Top-aligned, so a one-album artist's short card is not stretched
+              to its neighbour's height (the empty space it exists to avoid). */}
+          <div className="grid items-start gap-4 md:grid-cols-2">
             {artists.slice(0, HOME_ARTISTS).map((artist) => (
               <ArtistCard
                 key={artist.id}
