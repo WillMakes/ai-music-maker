@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	"strconv"
 	"sync"
 
 	"aimusicmaker/internal/playback"
@@ -29,8 +30,44 @@ func (a *App) engine() *playback.Engine {
 	defer enginesMu.Unlock()
 	if a.speaker == nil {
 		a.speaker = newEngine(func(s playback.State) { a.emit("player:state", s) })
+		// The level chosen last session, so the first song after a restart
+		// is as loud as the producer left it, not suddenly full.
+		a.speaker.SetVolume(a.storedVolume())
 	}
 	return a.speaker
+}
+
+// volumeSetting is the settings key the player's level is kept under.
+const volumeSetting = "player_volume"
+
+// storedVolume is the saved level, or full when none was ever saved or the
+// saved one does not read — full is what the app played at before it had a
+// volume control.
+func (a *App) storedVolume() float64 {
+	raw, err := a.store.setting(volumeSetting)
+	if err != nil || raw == "" {
+		return 1
+	}
+	v, err := strconv.ParseFloat(raw, 64)
+	if err != nil {
+		return 1
+	}
+	return playback.ClampVolume(v)
+}
+
+// PlayerVolume is the speaker's level, 0 to 1 — what the window's slider
+// shows, playing or not.
+func (a *App) PlayerVolume() float64 { return a.engine().Volume() }
+
+// PlayerSetVolume sets the speaker's level, 0 to 1, now and for every take
+// after, and keeps it for the next session. It answers the level applied.
+// This is the app's own output level; the system's volume is never touched.
+func (a *App) PlayerSetVolume(level float64) (float64, error) {
+	applied := a.engine().SetVolume(level)
+	if a.store == nil {
+		return applied, errNoStore
+	}
+	return applied, a.store.setSetting(volumeSetting, strconv.FormatFloat(applied, 'f', -1, 64))
 }
 
 // PlayerLoaded is what a load answers: the generation every state event about

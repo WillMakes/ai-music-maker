@@ -49,6 +49,8 @@ var mcpNotOffered = map[string]string{
 	"PlayerPause":         "pauses the window's speaker; the server has no player of its own",
 	"PlayerSeek":          "seeks the window's speaker; the server has no player of its own",
 	"PlayerStop":          "unloads the window's speaker when its queue is cleared; the server has no player of its own",
+	"PlayerVolume":        "reads the window's speaker level; the server has no player of its own",
+	"PlayerSetVolume":     "sets how loud the window's speaker plays, which is the producer's ear and their slider to move; the server has no player of its own",
 	"SetMediaKeys":        "holds the keyboard's media keys for the window's player, which the server has none of; the player takes and releases them as its queue fills and empties",
 	"SaveYouTubeClient":   "takes the producer's Google OAuth secret, which they paste into Settings → YouTube themselves rather than hand to an agent",
 	"ConnectYouTube":      "signs in to Google in the producer's browser, which needs the window to open it and the producer to approve it",

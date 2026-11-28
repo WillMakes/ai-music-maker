@@ -30,17 +30,37 @@ type State struct {
 // rate an <audio> element fires timeupdate.
 const tick = 250 * time.Millisecond
 
+// output is the part of an *oto.Player the engine uses, so a test can stand
+// in for the audio device.
+type output interface {
+	Play()
+	Pause()
+	IsPlaying() bool
+	Seek(offset int64, whence int) (int64, error)
+	Close() error
+	BufferedSize() int
+	Err() error
+	SetVolume(volume float64)
+}
+
 // Engine is the speaker: one take at a time, played from this process.
 type Engine struct {
-	mu      sync.Mutex
-	ctx     *oto.Context
-	player  *oto.Player
-	src     *tracked
-	gen     int
-	paused  bool
-	ended   bool
-	onState func(State)
-	stop    chan struct{}
+	mu     sync.Mutex
+	ctx    *oto.Context
+	player output
+	src    *tracked
+	gen    int
+	paused bool
+	ended  bool
+	// volume is the level the producer chose, 0 to 1. It belongs to the
+	// engine, not to a take, so it holds across pause, stop and the next
+	// load — set before anything plays, it is what the first song plays at.
+	volume float64
+	// newOutput opens the device on first use and makes a player on it;
+	// a variable so a test never opens the producer's audio device.
+	newOutput func(io.Reader) (output, error)
+	onState   func(State)
+	stop      chan struct{}
 }
 
 // New makes an engine that reports through onState. The audio device is
@@ -50,7 +70,52 @@ func New(onState func(State)) *Engine {
 	if onState == nil {
 		onState = func(State) {}
 	}
-	return &Engine{onState: onState}
+	e := &Engine{onState: onState, volume: 1}
+	e.newOutput = func(r io.Reader) (output, error) {
+		if err := e.openContext(); err != nil {
+			return nil, err
+		}
+		return e.ctx.NewPlayer(r), nil
+	}
+	return e
+}
+
+// ClampVolume is a level made safe to apply: NaN and anything below 0 is
+// silence, anything above 1 is full. Never louder than the take itself — the
+// engine attenuates, it does not amplify into clipping.
+func ClampVolume(level float64) float64 {
+	if !(level > 0) {
+		return 0
+	}
+	return min(level, 1)
+}
+
+// gain is the multiplier for a level. Loudness is heard roughly
+// logarithmically, so a straight line puts all the audible change in the
+// bottom fifth of the slider; the square is the usual cheap curve that
+// spreads it out, and keeps 0 silent and 1 untouched.
+func gain(level float64) float64 { return level * level }
+
+// Volume is the level the engine plays at, 0 to 1.
+func (e *Engine) Volume() float64 {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.volume
+}
+
+// SetVolume sets the level, 0 to 1, for what is loaded now and for every
+// take after it, and returns the level applied. It is the app's own output
+// level, the way the OS mixer's per-app slider is — never the system's.
+// oto ramps a change across the buffer it is mixing, so a drag during
+// playback is smooth rather than zippered.
+func (e *Engine) SetVolume(level float64) float64 {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.volume = ClampVolume(level)
+	if e.player != nil {
+		e.player.SetVolume(gain(e.volume))
+	}
+	return e.volume
 }
 
 // tracked counts how far the output has read, for the position.
@@ -103,17 +168,23 @@ func (e *Engine) openContext() error {
 func (e *Engine) Load(path string) (int, float64, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if err := e.openContext(); err != nil {
-		return 0, 0, err
-	}
 	e.unload()
 	src, err := open(path)
 	if err != nil {
 		return 0, 0, err
 	}
+	t := &tracked{pcm: withRate(src)}
+	player, err := e.newOutput(t)
+	if err != nil {
+		_ = t.Close()
+		return 0, 0, err
+	}
+	// Before the first sample: a new player starts at full, and a take that
+	// began loud and then dropped to the chosen level would be the jump the
+	// producer set the volume to avoid.
+	player.SetVolume(gain(e.volume))
 	e.gen++
-	e.src = &tracked{pcm: withRate(src)}
-	e.player = e.ctx.NewPlayer(e.src)
+	e.src, e.player = t, player
 	e.paused, e.ended = true, false
 	e.stop = make(chan struct{})
 	go e.watch(e.gen, e.stop)
