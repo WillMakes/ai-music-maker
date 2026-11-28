@@ -119,6 +119,62 @@ describe('Home', () => {
     expect(onGo).toHaveBeenLastCalledWith({view: 'artist-details', artistId: 'ar1'})
   })
 
+  it('gives a one-album artist no album sub-cards, with the album still one click away', async () => {
+    const onGo = vi.fn()
+    render(wrap(<Dashboard onGo={onGo} />))
+    const artists = await screen.findByRole('region', {name: 'Artists'})
+    const quiet = await within(artists).findByRole('article', {name: 'Quiet Room'})
+    expect(quiet.getAttribute('data-albums')).toBe('single')
+    // No row of album covers under the card.
+    expect(within(quiet).queryByRole('list')).toBeNull()
+    expect(within(quiet).queryByRole('img', {name: 'Cover of Bare Walls'})).toBeNull()
+    // The album is a link inside the artist card.
+    fireEvent.click(within(quiet).getByRole('button', {name: 'Open album Bare Walls'}))
+    expect(onGo).toHaveBeenLastCalledWith({view: 'album-details', albumId: 'al3', artistId: 'ar2'})
+    fireEvent.click(within(quiet).getByRole('button', {name: 'Open Quiet Room'}))
+    expect(onGo).toHaveBeenLastCalledWith({view: 'artist-details', artistId: 'ar2'})
+
+    // Two albums keep their sub-cards and get no single-album link.
+    const motel = within(artists).getByRole('article', {name: 'Cassette Motel'})
+    expect(motel.getAttribute('data-albums')).toBe('many')
+    expect(within(motel).getByRole('list', {name: 'Albums by Cassette Motel'})).toBeTruthy()
+    expect(within(motel).queryByRole('button', {name: /^Open album/})).toBeNull()
+  })
+
+  it('leads the hero with Create an artist and puts the Suno import right under Artists', async () => {
+    const onGo = vi.fn()
+    render(wrap(<Dashboard onGo={onGo} />))
+    await screen.findByRole('article', {name: 'Cassette Motel'})
+
+    const actions = screen.getByRole('group', {name: 'Home actions'})
+    const labels = within(actions).getAllByRole('button').map((b) => b.textContent)
+    expect(labels).toEqual(['Create an artist', 'Play everything', 'Queue'])
+    fireEvent.click(within(actions).getByRole('button', {name: 'Create an artist'}))
+    expect(onGo).toHaveBeenLastCalledWith({view: 'artist-new'})
+    // Only the hero has it: the old workflow callout is gone.
+    expect(screen.getAllByRole('button', {name: /Create an artist/})).toHaveLength(1)
+    expect(screen.queryByText('The workflow.')).toBeNull()
+
+    // Section order on the page.
+    const order = Array.from(document.querySelectorAll('section[aria-label]')).map((s) =>
+      s.getAttribute('aria-label'),
+    )
+    expect(order).toEqual(['Artists', 'Import from Suno', 'Pick up where you left off', 'Playlists'])
+    // The hero comes before all of them.
+    const header = document.querySelector('header')!
+    const artists = screen.getByRole('region', {name: 'Artists'})
+    expect(header.compareDocumentPosition(artists) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('offers Create an artist in the hero on an empty library too', async () => {
+    bindings.LibraryTree.mockResolvedValue([])
+    render(wrap(<Dashboard onGo={() => {}} />))
+    await screen.findByText('The library is empty.')
+    const actions = screen.getByRole('group', {name: 'Home actions'})
+    expect(within(actions).getAllByRole('button').map((b) => b.textContent)).toEqual(['Create an artist'])
+    expect(screen.getByRole('region', {name: 'Import from Suno'})).toBeTruthy()
+  })
+
   it('uses the lettered tile only where there is no artwork', async () => {
     render(wrap(<Dashboard onGo={() => {}} />))
     const artists = await screen.findByRole('region', {name: 'Artists'})

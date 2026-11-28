@@ -25,10 +25,11 @@ const HOME_PLAYLISTS = 5
  * Artists first, because the library is organised by them: each one a card
  * with their records as covers underneath, most recently used first, so the
  * way into an album is through the person who made it (and one click either
- * way). Then the records touched last, as covers, for picking work back up;
- * then the playlists, which are the other half of the rail. The ways to start
- * something new — the interview, a Suno import — follow, because on most days
- * somebody opening the app is coming back to the music, not beginning it.
+ * way). The hero carries the first step of the workflow, "Create an artist",
+ * beside playing everything. The Suno import sits directly under the artists,
+ * because what it brings in is put on them. Then the records touched last, as
+ * covers, for picking work back up; then the playlists, which are the other
+ * half of the rail.
  *
  * Real covers wherever the library has them; the lettered tile only where it
  * has none (components/Artwork.tsx). Nothing here makes a picture up.
@@ -77,29 +78,44 @@ export function Dashboard({onGo}: {onGo: (route: Route) => void}) {
                   plural(playlists.length, 'playlist'),
                 ].join(' · ')}
           </p>
+          <p className="mt-1 text-xs text-fg-muted">
+            Interview an artist → give them an album → write tracks → make them in Suno →
+            bring the files back.
+          </p>
         </div>
-        {/* All the music in the system (#45), oldest artist to newest. */}
-        {tree.length > 0 && (
-          <div className="flex gap-2">
-            <button
-              className="sm-button sm-button-primary"
-              type="button"
-              onClick={() => void player.play('all', '')}
-            >
-              <Play size={15} />
-              Play everything
-            </button>
-            {/* Behind what is already playing rather than over it (#60). */}
-            <button
-              className="sm-button sm-button-quiet"
-              type="button"
-              onClick={() => void player.enqueue('all', '')}
-            >
-              <ListPlus size={15} />
-              Queue
-            </button>
-          </div>
-        )}
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Home actions">
+          {/* The first step of the workflow, so it leads the hero. */}
+          <button
+            className="sm-button sm-button-primary"
+            type="button"
+            onClick={() => onGo({view: 'artist-new'})}
+          >
+            <Sparkles size={15} />
+            Create an artist
+          </button>
+          {/* All the music in the system (#45), oldest artist to newest. */}
+          {tree.length > 0 && (
+            <>
+              <button
+                className="sm-button sm-button-quiet"
+                type="button"
+                onClick={() => void player.play('all', '')}
+              >
+                <Play size={15} />
+                Play everything
+              </button>
+              {/* Behind what is already playing rather than over it (#60). */}
+              <button
+                className="sm-button sm-button-quiet"
+                type="button"
+                onClick={() => void player.enqueue('all', '')}
+              >
+                <ListPlus size={15} />
+                Queue
+              </button>
+            </>
+          )}
+        </div>
       </header>
 
       {tree.length === 0 ? (
@@ -131,6 +147,10 @@ export function Dashboard({onGo}: {onGo: (route: Route) => void}) {
           </div>
         </Shelf>
       )}
+
+      {/* Right under the artists: imports are put on artists and albums, so the
+          way to bring songs in, and the count still waiting, sit beside them. */}
+      <SunoImportCard unassigned={unassigned} onGo={onGo} />
 
       {resume.length > 0 && (
         <Shelf title="Pick up where you left off">
@@ -192,25 +212,6 @@ export function Dashboard({onGo}: {onGo: (route: Route) => void}) {
           </div>
         )}
       </Shelf>
-
-      <div className="flex flex-col gap-3">
-        <section className="flex items-center gap-3 rounded-lg bg-hero px-4 py-3 text-hero-fg">
-          <p className="flex-1 text-sm">
-            <strong>The workflow.</strong> Interview an artist → give them an album → write
-            tracks → make them in Suno → bring the files back.
-          </p>
-          <button
-            className="sm-button sm-button-primary shrink-0"
-            type="button"
-            onClick={() => onGo({view: 'artist-new'})}
-          >
-            <Sparkles size={15} />
-            Create an artist
-          </button>
-        </section>
-
-        <SunoImportCard unassigned={unassigned} onGo={onGo} />
-      </div>
     </div>
   )
 }
