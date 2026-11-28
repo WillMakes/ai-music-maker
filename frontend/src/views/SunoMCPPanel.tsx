@@ -1,11 +1,13 @@
 import {useCallback, useEffect, useMemo, useState} from 'react'
-import {CheckCircle2, CircleAlert, ExternalLink, Loader2, Square, Wand2} from 'lucide-react'
+import {CheckCircle2, CircleAlert, Clock, ExternalLink, Loader2, RotateCcw, Square, Wand2} from 'lucide-react'
 import {
   CancelSunoAlbumRun,
   GetMCPServer,
   GetSunoAccount,
   GetSunoAlbumRun,
+  GetSunoAlbumSongCounts,
   OpenURL,
+  RetrySunoAlbumTracks,
   StartSunoAlbumRun,
 } from '../../wailsjs/go/app/App'
 import {app} from '../../wailsjs/go/models'
@@ -110,10 +112,53 @@ const TRACK_STATE: Record<string, string> = {
   in_library: 'In your Suno library',
   failed: 'Failed',
   skipped: 'Not sent',
+  waiting: 'Waiting for room in Suno',
+}
+
+/**
+ * How each kind of recovery is offered (sunomcp.go's sunoRecover*). The words
+ * say what the press does to the account, because that is where they differ:
+ * only a retry and a remake can make new songs, and only a remake does when
+ * songs for the track already exist.
+ */
+const RECOVERY: Record<string, {label: string; hint: string}> = {
+  retry: {
+    label: 'Send again',
+    hint: 'Suno made nothing for this track, so it is sent again as it reads now.',
+  },
+  replay: {
+    label: 'Recover',
+    hint: 'Asks Suno again under the same request: it answers the songs if it made them, and makes them once if it did not.',
+  },
+  resume: {
+    label: 'Check again',
+    hint: 'Reads the songs Suno already made for this track and files them. Nothing new is made.',
+  },
+  remake: {
+    label: 'Make again',
+    hint: 'Both songs failed in Suno. This makes a new pair and spends credits again.',
+  },
 }
 
 function RunProgress({run, albumId}: {run: app.SunoAlbumRun; albumId: string}) {
   const running = run.state === 'running'
+  const [retryError, setRetryError] = useState('')
+  const [retrying, setRetrying] = useState(false)
+  // "Retry all" leaves out remakes: they spend again on a track Suno already
+  // made songs for, so each is its own press.
+  const recoverable = run.tracks.filter((t) => t.recovery && t.recovery !== 'remake')
+  const retry = async (trackIds: string[]) => {
+    setRetrying(true)
+    setRetryError('')
+    try {
+      // The run's event carries the new state; the answer is not needed.
+      await RetrySunoAlbumTracks(albumId, trackIds)
+    } catch (err) {
+      setRetryError(toMessage(err))
+    } finally {
+      setRetrying(false)
+    }
+  }
   const spent =
     run.before.reported && run.after.reported
       ? {
@@ -126,6 +171,7 @@ function RunProgress({run, albumId}: {run: app.SunoAlbumRun; albumId: string}) {
       <ul className="divide-y divide-edge rounded-md border border-edge">
         {run.tracks.map((track) => {
           const busy = ['submitting', 'generating', 'downloading'].includes(track.state)
+          const recovery = !running && track.recovery ? RECOVERY[track.recovery] : undefined
           const ok = track.state === 'filed' || track.state === 'in_library'
           return (
             <li key={track.trackId} className="space-y-1 px-3 py-2">
@@ -136,6 +182,8 @@ function RunProgress({run, albumId}: {run: app.SunoAlbumRun; albumId: string}) {
                   <CheckCircle2 size={14} className="shrink-0 text-ok" />
                 ) : track.state === 'failed' ? (
                   <CircleAlert size={14} className="shrink-0 text-danger" />
+                ) : track.state === 'waiting' ? (
+                  <Clock size={14} className="shrink-0 text-warn" />
                 ) : (
                   <span className="w-3.5 shrink-0" />
                 )}
@@ -162,15 +210,40 @@ function RunProgress({run, albumId}: {run: app.SunoAlbumRun; albumId: string}) {
                   ))}
                 </div>
               )}
-              {track.error && <p className="pl-5 text-xs text-danger">{track.error}</p>}
+              {track.error && (
+                <p
+                  className={
+                    'pl-5 text-xs ' + (track.state === 'waiting' ? 'text-fg-muted' : 'text-danger')
+                  }
+                >
+                  {track.error}
+                </p>
+              )}
+              {recovery && (
+                <div className="flex items-center gap-2 pl-5">
+                  <button
+                    className="sm-button sm-button-quiet"
+                    type="button"
+                    disabled={retrying}
+                    title={recovery.hint}
+                    onClick={() => void retry([track.trackId])}
+                  >
+                    <RotateCcw size={13} />
+                    {recovery.label}
+                  </button>
+                  <span className="min-w-0 flex-1 text-xs text-fg-muted">{recovery.hint}</span>
+                </div>
+              )}
             </li>
           )
         })}
       </ul>
+      {retryError && <p className="text-sm text-danger">{retryError}</p>}
       {running ? (
         <div className="flex items-center gap-2">
           <p className="flex-1 text-xs text-fg-muted">
-            Keeps going if you leave this page. Songs take a minute or two each.
+            Keeps going if you leave this page. Songs take a minute or two each, and Suno lets an
+            account make only so many at once, so tracks take turns.
           </p>
           <button
             className="sm-button sm-button-quiet"
@@ -194,6 +267,17 @@ function RunProgress({run, albumId}: {run: app.SunoAlbumRun; albumId: string}) {
               {spent.downloads > 0 ? ` and ${spent.downloads} download credits` : ''} ·{' '}
               {run.after.creditsRemaining} credits left
             </p>
+          )}
+          {recoverable.length > 1 && (
+            <button
+              className="sm-button sm-button-quiet"
+              type="button"
+              disabled={retrying}
+              onClick={() => void retry([])}
+            >
+              {retrying ? <Loader2 size={13} className="animate-spin" /> : <RotateCcw size={13} />}
+              Retry {recoverable.length} tracks
+            </button>
           )}
         </>
       )}
@@ -220,12 +304,10 @@ function StartDialog({
   const [account, setAccount] = useState<app.SunoAccount | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [selected, setSelected] = useState<Set<string>>(
-    // A track imported from Suno is already a song there; making it again
-    // would pay for a copy, so it starts unticked.
-    () =>
-      new Set(tracks.filter((t) => t.files.length === 0 && !t.sunoImportId).map((t) => t.id)),
-  )
+  // Songs Suno already has for each track, from any earlier run, including
+  // one the window was closed on before its takes were filed.
+  const [inSuno, setInSuno] = useState<Record<string, number> | null>(null)
+  const [selected, setSelected] = useState<Set<string>>(new Set())
   const [model, setModel] = useState('')
   const [download, setDownload] = useState(false)
   const [starting, setStarting] = useState(false)
@@ -236,6 +318,27 @@ function StartDialog({
       .catch((err) => setError(toMessage(err)))
       .finally(() => setLoading(false))
   }, [])
+
+  // Ticks are set once, when the counts arrive; a later change to the tracks
+  // must not undo the producer's choices, so tracks is read, not depended on.
+  const [initialTracks] = useState(tracks)
+  useEffect(() => {
+    GetSunoAlbumSongCounts(albumId)
+      .catch((): Record<string, number> => ({}))
+      .then((counts) => {
+        setInSuno(counts)
+        // A track imported from Suno, or one Suno already made songs for, is
+        // a song there already; making it again would pay for a copy, so it
+        // starts unticked.
+        setSelected(
+          new Set(
+            initialTracks
+              .filter((t) => t.files.length === 0 && !t.sunoImportId && !counts[t.id])
+              .map((t) => t.id),
+          ),
+        )
+      })
+  }, [albumId, initialTracks])
 
   const chosen = useMemo(() => tracks.filter((t) => selected.has(t.id)), [tracks, selected])
   const empty = chosen.filter((t) => !t.prompt.trim() && !t.lyrics.trim())
@@ -263,7 +366,9 @@ function StartDialog({
           <button
             className="sm-button sm-button-primary"
             type="button"
-            disabled={starting || loading || chosen.length === 0 || empty.length > 0 || !!short}
+            disabled={
+              starting || loading || !inSuno || chosen.length === 0 || empty.length > 0 || !!short
+            }
             onClick={async () => {
               setStarting(true)
               setError('')
@@ -336,6 +441,13 @@ function StartDialog({
                   )}
                   {track.sunoImportId && (
                     <span className="text-xs text-fg-muted"> · imported from Suno</span>
+                  )}
+                  {!track.sunoImportId && !!inSuno?.[track.id] && (
+                    <span className="text-xs text-warn">
+                      {' '}
+                      · {inSuno[track.id] === 1 ? 'a song' : `${inSuno[track.id]} songs`} in Suno
+                      already
+                    </span>
                   )}
                   {!track.prompt.trim() && !track.lyrics.trim() && (
                     <span className="text-xs text-danger"> · no style or lyrics yet</span>
